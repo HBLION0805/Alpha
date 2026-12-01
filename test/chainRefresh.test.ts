@@ -250,7 +250,7 @@ test("CLI --refresh drives the same path through a --source module (mock, temp d
   try {
     const mod = join(dir, "source.mjs");
     writeFileSync(mod, `export function createChainSource() {
-  const exps = ["2026-11-13", "2026-11-20", "2026-11-27"];
+  const d0 = Date.now(), exps = [7, 14, 21].map((k) => new Date(d0 + k * 86400000).toISOString().slice(0, 10)); // always in the future (fixed Nov dates expired 2026-11-28)
   return {
     equityQuotes: async (s) => ({ results: s.map((symbol) => ({ symbol, last_trade_price: "100.3" })) }),
     optionChain: async () => ({ expiration_dates: exps }),
