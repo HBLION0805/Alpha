@@ -8,7 +8,7 @@
  * A stall of ≤3 min replays the minutes it missed; a longer gap (box asleep / frozen) is logged and NOT replayed (no stale-slot runs).
  */
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, openSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,8 +51,11 @@ const fire = (minuteEpoch: number) => {
   for (const j of ct.jobs) {
     if (!matches(j, w)) continue;
     log(`fire ${j.name} @ ${String(w.h).padStart(2, "0")}:${String(w.mi).padStart(2, "0")} ${ct.tz}: ${j.command}`);
-    const child = spawn("bash", ["-c", j.command], { cwd: dir, detached: true, stdio: "ignore", env: { ...process.env, ...ct.env, ALPHA_DIR: dir, ALPHA_SRC: here } });
+    const fd = openSync(`${dir}/data/logs/scheduler-jobs.out`, "a"); // a job that cannot even start (bad path) must leave a trace
+    const child = spawn("bash", ["-c", j.command], { cwd: dir, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ...ct.env, ALPHA_DIR: dir, ALPHA_SRC: here } });
+    closeSync(fd);
     child.on("error", (e) => log(`spawn ${j.name} failed: ${e.message}`));
+    child.on("exit", (code) => { if (code) log(`${j.name} exited ${code} (job.sh failures are detailed in data/logs/job-*.log; start failures in data/logs/scheduler-jobs.out)`); });
     child.unref();
   }
 };

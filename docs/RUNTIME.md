@@ -19,7 +19,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `scripts/alpha.crontab` | 时间表（标准 5 字段，`CRON_TZ=America/New_York`，全部是 ET） |
+| `scripts/alpha.crontab` | 时间表（标准 5 字段，`CRON_TZ=America/New_York`，全部是 ET）。命令用 `${ALPHA_SRC:-.}/scripts/job.sh`：调度程序把 `ALPHA_SRC` 设成脚本所在的仓库、`ALPHA_DIR` 设成运行时 checkout（所以脚本和数据可以在不同的 checkout） |
 | `scripts/scheduler.ts` | 守护进程：读 crontab、按 ET 触发、每 5 秒写心跳 `data/run/scheduler.json`；改了 crontab 会自动重读；`--next [N]` 打印下次触发时间，`--check` 只检查语法 |
 | `scripts/lib/cron.ts` | 解析与匹配（纯函数，夏令时由 Intl 处理；测试在 `test/cron.test.ts`） |
 | `scripts/job.sh <名>` | 单个任务的包装：日历闸门 → 每任务一把 `flock` → `timeout` → 数据缺失时重试一次 → 写日志 |
@@ -54,6 +54,7 @@
 - `data/logs/job-YYYYMMDD.log`：每个任务的闸门结果（RUN/SKIP 原因）、输出末尾 25 行、重试、`done rc=0` 或 `FAILED rc=…`
 - `data/logs/run-YYYYMMDD.log`：`run.sh` 自己的日志（QA C5 看这个）
 - `data/logs/scheduler-daemon.out`：调度程序的 stdout/stderr（崩溃栈在这里）
+- `data/logs/scheduler-jobs.out`：任务进程根本没能启动时的 stderr（例如路径错）；调度程序日志里会有 `<job> exited <code>`
 - `data/run/scheduler.json`：`{pid, startedAt, beat, crontab, dir}`；`beat` 超过 30 秒没更新就算挂了
 
 查看：`ALPHA_DIR=/workspace/Alpha node scripts/scheduler.ts --next 1`；`cat data/run/scheduler.json`；`tail data/logs/job-$(TZ=America/New_York date +%Y%m%d).log`。

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { matches, nextFire, parseCrontab, wallClock } from "../scripts/lib/cron.ts";
 
 const iso = (d: Date | null) => d?.toISOString() ?? null;
@@ -51,4 +51,10 @@ test("scripts/alpha.crontab parses and has every job the runtime needs, each wit
   const overnight = ct.jobs.find((j) => j.name === "overnight")!;
   assert.equal(matches(overnight, wallClock(new Date("2026-12-05T01:00:00Z"), ET)), false); // Fri 20:00: not scheduled
   assert.equal(matches(overnight, wallClock(new Date("2026-12-07T01:00:00Z"), ET)), true); // Sun 20:00 ET
+});
+
+test("every crontab command calls scripts/job.sh through ${ALPHA_SRC:-.} (the runtime checkout may not contain scripts/)", () => {
+  const ct = parseCrontab(readFileSync("scripts/alpha.crontab", "utf8"));
+  for (const j of ct.jobs) assert.match(j.command, /^bash \$\{ALPHA_SRC:-\.\}\/scripts\/job\.sh [a-z0-9-]+$/, j.command);
+  assert.ok(existsSync("scripts/job.sh"));
 });
