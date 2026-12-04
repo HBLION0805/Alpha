@@ -1,6 +1,9 @@
 /**
- * Core of scripts/telegram-notifier.ts: deliver new complete lines of alerts.jsonl to Telegram, strictly in order,
- * each exactly once. The cursor only advances (and is saved) after ALL chunks of a line were accepted; a failed chunk
+ * Core of scripts/telegram-notifier.ts: deliver new complete lines of alerts.jsonl to Telegram, in order, AT LEAST ONCE.
+ * Crash window: if the process dies after Telegram accepted the last chunk of a line but before the cursor file was
+ * renamed into place (milliseconds), that one alert is sent again after the restart. Lines are never silently dropped,
+ * except poison-400 lines (skipped and flagged) and backlog digests (collapsed into one "skipped N" line).
+ * The cursor only advances (and is saved) after ALL chunks of a line were accepted; a failed chunk
  * is retried later (backoffMs, honoring retry_after) and chunks already accepted are never resent within the process.
  */
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";

@@ -185,7 +185,7 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 
 ### 通知器（`scripts/telegram-notifier.ts`）
 
-- **游标** `<journal>/telegram-push-cursor.json`（字节偏移 + 行号 + 最后一行 sha256）。第一次启动（或游标损坏）**从文件末尾开始，什么都不发**。只消费以 `\n` 结尾的完整行；半行等下次。每行所有分段都被 Telegram 接受后游标才前进，所以每条警报按顺序、恰好一次；文件被改写/截断时按 sha 找回上次那行之后继续，找不到就跳到末尾（不补发）。坏 JSON 行记日志跳过。
+- **游标** `<journal>/telegram-push-cursor.json`（字节偏移 + 行号 + 最后一行 sha256）。第一次启动（或游标损坏）**从文件末尾开始，什么都不发**。只消费以 `\n` 结尾的完整行；半行等下次。每行所有分段都被 Telegram 接受后游标才前进，所以每条警报按顺序、**至少一次**（不是恰好一次）：Telegram 已接受最后一段、游标文件还没写入的那几毫秒内进程若崩溃或被杀，重启后这一条会重发一次；除下面写明的情形（反复 400 的“毒行”被跳过并标记、积压被折叠成一行摘要）外，不会漏发；文件被改写/截断时按 sha 找回上次那行之后继续，找不到就跳到末尾（不补发）。坏 JSON 行记日志跳过。
 - **消息格式**（纯文本，关闭链接预览，超过 4000 字自动分段并加 `(i/n)`）：`🚨 Alpha 警报`（升级时加 `（⬆️ 升级）`）、`分数 N（规则打分）`、标题、`主题（推断）`、`关注（推断）`、`来源（N）`、`首见 … · 最近 … · 写入 …`（ET）、原文/注（有才写）、链接列表。缺的字段写「数据缺失」，不猜。
 - **失败**：按 Telegram 的 `retry_after`，否则 2 秒起翻倍、最长 5 分钟重试。连续失败 3 次写 `data/run/telegram-status.json` `{ok:false, lastError, since, failures}`（已去掉 token/chat id），成功一次就删掉；守护进程启动时也会删掉上一个进程留下的旧文件。env 文件缺失/缺键时同样写 `ok:false`，每 60 秒重试。
 - **日志** `data/logs/telegram-YYYYMMDD.log`：每条发送的 `lag_at_ok`、`lag_detected_ok`、`lag_firstSeen_ok`；守护进程 stdout/stderr 在 `data/logs/telegram-daemon.out`。心跳 `data/run/telegram-notifier.json {pid, beat}` 每 5 秒。
