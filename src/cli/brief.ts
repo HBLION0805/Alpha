@@ -4,7 +4,7 @@
  * Each series is fetched once (fetchDailyOnce). Also writes data/out/macro-latest.json (digest) and scenarios-latest.json (leader state).
  */
 import { newRiskOpened } from "../options/riskCap.ts";
-import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
+import { fetchGex, renderGex } from "../options/gex.ts";
 import { rhCompareSection, rhGexConfig } from "../options/gexRhStore.ts";
 import { planId } from "../options/planlink.ts";
 import { defaultCapital } from "../config.ts";
