@@ -54,7 +54,7 @@ test("grouping: one alert per underlying, top strikes by premium, group premium 
   const g = r.groups[0]!; assert.equal(g.rows.length, 4); assert.deepEqual(g.top.map((x) => x.strike), [100, 101, 99]); assert.equal(g.side, "call");
   assert.equal(groupTitle(g), "ZZZ 异常期权活动 UA（认购主导）");
   assert.match(groupDetail(g), /12-11 100C 量4,000\/OI100/); assert.match(groupDetail(g), /另 1 个合约/); assert.match(groupDetail(g), new RegExp(UA_NO_SIDE.slice(0, 12)));
-  const tiny = scanUnusual(chain([K("2026-12-11", 100, "call", 1000, 100, 0.3)]), { ...DEFAULT_UA, minPremium: 1 }); // $30k < groupMinPremium 50k
+  const tiny = scanUnusual(chain([K("2026-12-11", 100, "call", 1000, 100, 0.3)]), { ...DEFAULT_UA, minPremium: 1 }); // $30k < groupMinPremium 100k
   assert.equal(tiny.groups.length, 0); assert.deepEqual(tiny.rows[0]!.fails, ["group_premium"]);
   const mixed = scanUnusual(chain([K("2026-12-11", 100, "call", 3000, 100, 1), K("2026-12-18", 90, "put", 3000, 100, 1)]));
   assert.equal(mixed.groups[0]!.side, "mixed");
@@ -78,37 +78,40 @@ test("no trade-side / sweep data in the saved Robinhood quotes (key census of 15
 
 // ---- 2026-12-04 16:31 ET close run backtest (fixtures: the chains behind it + the old rule's 63 rows) ----
 const dir = new URL(".", new URL("./fixtures/ua-2026-12-04/x", import.meta.url)).pathname;
-test("backtest 2026-12-04: the old rule's 63 rows reproduce, new rule keeps 9 contracts in 5 underlyings", () => {
+test("backtest 2026-12-04: the old rule's 63 rows reproduce, new rule ($100k floors) keeps 5 contracts in USO + GLD", () => {
   const b = backtest(dir);
   assert.equal(b.oldRows.length, 63); assert.ok(b.oldRows.every((x) => x.row), "every old row found in the chains"); assert.equal(b.poolOldRule, 113, "old rule capped output at 12 rows per chain (113 qualified)");
-  assert.deepEqual(b.groups.map((g) => `${g.symbol}:${g.side}:${g.rows.length}`).sort(), ["GLD:call:1", "RSP:call:1", "USO:call:4", "XLE:call:1", "XLF:put:2"]);
+  assert.deepEqual(b.groups.map((g) => `${g.symbol}:${g.side}:${g.rows.length}`).sort(), ["GLD:call:1", "USO:call:4"]);
   assert.deepEqual(b.outsideOld, []);
 });
-test("backtest: the DK-expected candidates (USO next-week 138–140C, XLF 12/9 55.5/56P) survive; churn and 0DTE rows do not", () => {
+test("backtest: USO next-week 138–140C survive; XLF 12/9 55.5/56P only under the old $25k floor; churn and 0DTE rows do not", () => {
   const b = backtest(dir), by = (s: string) => b.oldRows.find((x) => x.title.startsWith(s))!.row!;
-  for (const t of ["USO 2026-12-09 140C", "USO 2026-12-11 140C", "USO 2026-12-11 138C", "USO 2026-12-11 139C", "XLF 2026-12-09 56P", "XLF 2026-12-09 55.5P"]) assert.ok(by(t).kept, t);
+  for (const t of ["USO 2026-12-09 140C", "USO 2026-12-11 140C", "USO 2026-12-11 138C", "USO 2026-12-11 139C"]) assert.ok(by(t).kept, t);
+  for (const t of ["XLF 2026-12-09 56P", "XLF 2026-12-09 55.5P"]) assert.deepEqual(by(t).fails, ["min_premium"], t);
+  const old = backtest(dir, { ...DEFAULT_UA, minPremium: 25_000, groupMinPremium: 50_000 });
+  assert.deepEqual(old.groups.map((g) => g.symbol).sort(), ["GLD", "RSP", "USO", "XLE", "XLF"], "previous $25k/$50k defaults");
   assert.deepEqual(by("XLP 2026-12-04 93P").fails, ["same_day", "min_oi"], "OI 3 / 1279x");
   assert.equal(by("XLP 2026-12-04 93P").rawRatio, 1279.3); assert.equal(by("XLP 2026-12-04 93P").ratio, 38.4);
   assert.deepEqual(by("XLP 2026-12-11 93P").fails, ["churn_pair"], "93C and 93P both spike");
-  assert.deepEqual(by("FXI 2026-12-11 31.5C").fails, ["expiry_share"]);
+  assert.deepEqual(by("FXI 2026-12-11 31.5C").fails, ["min_premium", "expiry_share"]);
   for (const x of b.oldRows.filter((x) => /^(SPY|QQQ|IWM) /.test(x.title))) assert.ok(!x.row!.kept, x.title);
   for (const x of b.oldRows.filter((x) => x.row!.sameDay)) assert.ok(!x.row!.kept && x.row!.fails.includes(x.row!.extremeSameDay ? "churn_pair" : "same_day"), x.title);
-  const d = dropCounts(b); assert.equal(d.primary.same_day, 18); assert.equal(d.primary.churn_pair, 30);
+  const d = dropCounts(b); assert.equal(d.primary.same_day, 18); assert.equal(d.primary.churn_pair, 29); assert.equal(d.primary.min_premium, 7);
   // without the 0DTE gate the same 9 survive: churn / one-sidedness already remove the near-ATM index 0DTE rows
-  assert.equal(backtest(dir, { ...DEFAULT_UA, sameDay: "include" }).groups.reduce((s, g) => s + g.rows.length, 0), 9);
+  assert.equal(backtest(dir, { ...DEFAULT_UA, sameDay: "include" }).groups.reduce((s, g) => s + g.rows.length, 0), 5);
 });
 test("report on the fixture chains: UA section, one alert per underlying, side/sweep data labelled 数据缺失, tag on every line", async () => {
   const { readdirSync } = await import("node:fs"); const { parseChain } = await import("../src/options/chain.ts");
   const chains = readdirSync(dir).filter((f) => f.endsWith("-chain.json")).map((f) => parseChain(JSON.parse(readFileSync(dir + f, "utf8"))));
   const r = buildVolumeReport({ now: new Date("2026-12-04T21:31:35Z"), bars: {}, chains });
-  assert.deepEqual(r.strong.map((s) => s.title).sort(), ["GLD 异常期权活动 UA（认购主导）", "RSP 异常期权活动 UA（认购主导）", "USO 异常期权活动 UA（认购主导）", "XLE 异常期权活动 UA（认购主导）", "XLF 异常期权活动 UA（认沽主导）"]);
+  assert.deepEqual(r.strong.map((s) => s.title).sort(), ["GLD 异常期权活动 UA（认购主导）", "USO 异常期权活动 UA（认购主导）"]);
   assert.match(r.md, /## 异常期权活动（UA/); assert.match(r.md, /数据缺失/); assert.match(r.md, /<summary>被丢弃的 UA 候选/);
   for (const l of r.md.split("\n").filter((x) => /^- /.test(x))) assert.ok(l.includes(TAG), l);
-  assert.equal(r.md.split("\n").filter((l) => /^- 🚨 \*\*\w+\*\* UA/.test(l)).length, 5, "one summary line per underlying");
-  assert.equal(r.ua.groups.length, 5); assert.equal(r.ua.sideData, false); assert.ok(r.ua.dropped.length > 100);
+  assert.equal(r.md.split("\n").filter((l) => /^- 🚨 \*\*\w+\*\* UA/.test(l)).length, 2, "one summary line per underlying");
+  assert.equal(r.ua.groups.length, 2); assert.equal(r.ua.sideData, false); assert.ok(r.ua.dropped.length > 100);
   const items = volumeAlarmItems(r.strong, new Date("2026-12-04T21:31:35Z"));
-  assert.equal(items.length, 5); assert.match(items[0]!.summary, /方向与扫单（sweep）数据缺失/);
-  assert.equal(new Set(items.map((i) => i.url)).size, 5, "stable per-underlying alert key");
+  assert.equal(items.length, 2); assert.match(items[0]!.summary, /方向与扫单（sweep）数据缺失/);
+  assert.equal(new Set(items.map((i) => i.url)).size, 2, "stable per-underlying alert key");
 });
 test("premium helper uses mark, falls back to mid", () => {
   assert.equal(premiumOf(K("2026-12-11", 100, "call", 10, 1, 2)), 2000);
