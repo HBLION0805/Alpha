@@ -1,5 +1,8 @@
 {
-  "note": "Symbols for the brief's dealer-gamma (GEX) section. Edit freely; ALPHA_GEX_SYMBOLS=SPY,QQQ overrides. Index options use CBOE's _SPX style automatically.",
+  "note": "Symbols for the brief's dealer-gamma (GEX) section. Edit freely; ALPHA_GEX_SYMBOLS=SPY,QQQ overrides. Index options use CBOE's _SPX style automatically. rhSymbols/rhMaxAgeH/rhWindowPct: optional second source from saved Robinhood MCP snapshots (data/in/rh-gex/<date>/<SYM>.json, npm run gex-rh; ALPHA_RH_GEX_SYMBOLS overrides; snapshot older than rhMaxAgeH hours = 快照过期; strike window ±rhWindowPct, docs/ROUTINE_GEX_RH.md).",
   "symbols": ["SPY", "QQQ", "NVDA", "SOXL", "AAPL", "INTC", "MU", "GDX", "IWM"],
-  "days": 45
+  "days": 45,
+  "rhSymbols": ["SPY", "QQQ", "NVDA"],
+  "rhMaxAgeH": 18,
+  "rhWindowPct": 0.05
 }

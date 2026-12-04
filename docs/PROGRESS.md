@@ -12,6 +12,11 @@ _Last updated 2026-11-09 ET (drop unfinished Robinhood daily bars. Previously: b
 
 **Delivery is handled:** the 30-minute weekday routine `alpha-2` (08:00–18:30 ET) runs the alerts and messages the user, starting 2026-10-15. The CPI lag on 10/14 happened only because routines had not started yet.
 
+## 2026-12-04 — GEX second source: Robinhood MCP snapshots (READ-ONLY)
+- `src/options/gexRobinhood.ts`: parse/compute a saved snapshot (`data/in/rh-gex/<date>/<SYM>.json`), same naive GEX convention as CBOE; Robinhood gamma is per $1/share (BS check near ATM ratio 0.92–1.02, no conversion). `assembleRhSnapshot` (raw pages → snapshot; no spot / no quotes → error, never invented), `planRhGex` (nearest 2 expiries + third-Friday monthly), `RH_GEX_WINDOW_PCT` ±5%.
+- `src/options/gexRhStore.ts`: atomic write, `latestRhSnapshot`, `loadRhForSymbols` (missing / stale >18h / ok), optional `refreshRhGex` over the read-only `ChainSource`. `npm run gex-rh` (`--status` / `--build` / `--plan` / `--refresh` / `--show`).
+- Brief §5.1b: CBOE and Robinhood side by side, never reconciled; offline → CBOE rows 不可用（离线）; a missing/stale snapshot never fails the brief. config/gex.json `rhSymbols` / `rhMaxAgeH` / `rhWindowPct`. Routine: docs/ROUTINE_GEX_RH.md. Tests: test/gexRobinhood.test.ts, test/gexRhCli.test.ts.
+
 ## Status
 
 | Goal | Modules | Wired into run.sh | Actually ran | Status |

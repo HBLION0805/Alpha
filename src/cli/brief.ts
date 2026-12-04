@@ -4,7 +4,9 @@
  * Each series is fetched once (fetchDailyOnce). Also writes data/out/macro-latest.json (digest) and scenarios-latest.json (leader state).
  */
 import { newRiskOpened } from "../options/riskCap.ts";
-import { fetchGex, renderGex } from "../options/gex.ts";
+import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
+import { renderGexCompare } from "../options/gexRobinhood.ts";
+import { loadRhForSymbols, rhGexConfig } from "../options/gexRhStore.ts";
 import { planId } from "../options/planlink.ts";
 import { defaultCapital } from "../config.ts";
 import { withOpex } from "../macro/opex.ts";
@@ -191,6 +193,15 @@ const dc = renderDeadCat({ ...data, ...dcData }, mx, checklistItems(mlv), mlv.li
 const gexCfg = existsSync("config/gex.json") ? JSON.parse(readFileSync("config/gex.json", "utf8")) : { symbols: ["SPY", "QQQ", "IWM", "SMH"], days: 45 };
 const gexSyms: string[] = (process.env.ALPHA_GEX_SYMBOLS?.split(",").map((x) => x.trim()).filter(Boolean)) ?? gexCfg.symbols;
 const gex = values.offline || values["no-gex"] ? [] : await Promise.all(gexSyms.map((s) => fetchGex(s, gexCfg.days ?? 45)));
+// §5.1b Robinhood snapshot side by side (data/in/rh-gex, never fetched here); missing/stale/broken never fails the brief
+const rhCfg = rhGexConfig();
+const rhCmp = (): string[] => {
+  try {
+    const cboe: GexOut[] = gex.length ? gex.filter((g) => rhCfg.symbols.includes(g.symbol)) : rhCfg.symbols.map((symbol) => ({ symbol, ok: false, error: "离线" }));
+    return renderGexCompare(cboe, loadRhForSymbols("data/in", rhCfg.symbols, now, rhCfg.maxAgeH), rhCfg.maxAgeH);
+  } catch (e) { return [`- Robinhood GEX 对照不可用：${(e as Error).message}`, ""]; }
+};
+const gexLines = values["no-gex"] ? undefined : [...(gex.length ? renderGex(gex) : []), ...rhCmp()];
 const gateItem = gate.card ? { ticker: gate.card.ticker, side: gate.card.side, structure: gate.card.structure, trigger: gate.card.trigger, entryZone: gate.card.entryZone, stop: gate.card.stop, invalidation: "§2.0 纸面交易闸门卡", size: `$${gate.card.riskUsd}`, confirm: { score: 0, of: 4, factors: [] }, qualifies: true, why: "paper gate" } : null;
 const planOut = [...plan.qualified, ...(gateItem && !plan.qualified.some((c) => c.ticker === gateItem.ticker && c.side === gateItem.side) ? [gateItem] : [])];
 const gateIdLine = gateItem ? [`- 闸门卡 plan-id：\`${planId(now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }), gateItem)}\`（\`npm run paper -- open --plan-id …\` 默认记为正式单，计入 30 笔）`, ""] : [];
@@ -238,7 +249,7 @@ if (!values.offline) {
 }
 const gexSpy = gex.find((g) => g.symbol === "SPY" && g.ok) as { net: number } | undefined;
 const fw = assembleBriefWatch({ ...fwData, ...dcData, ...data }, { now, volume: fwVol, aux: gexSpy ? `SPY dealer GEX ${gexSpy.net >= 0 ? "为正（做市商正 gamma，波动倾向被压制）" : "为负（做市商负 gamma，波动易放大）"}（§5 GEX，CBOE 延迟报价）` : null, oas: macro.stats.HYOAS });
-const res = buildBrief({ mentorSignalLines: renderMentorSignals(msig), gateLines: [...renderGate(gate), ...gateIdLine], ratesLines: rLines, followupLines: followupLines(fu.followups, loadFollowupInputs(), now), geo: { reminder: geoReminderLines(geoF.events, now), calendar: geoCalendarLines(geoF.events, now) }, mentor, liquidityLines, sleepLines: sleep.lines, now, macro, pm, sc, levelsMd, planLines: [...plan.lines, ...planIdLines, ...(scenarioLines.length ? ["", "#### 情景推演（持仓，只显示）", "", ...scenarioLines] : [])], matrixLines: renderMatrix(mx, sc.leader), deadCatLines: dc.lines, fixedWatchLines: fw.watchLines, fundFlowLines: fw.flowLines, gexLines: gex.length ? renderGex(gex) : undefined, calendar, failed });
+const res = buildBrief({ mentorSignalLines: renderMentorSignals(msig), gateLines: [...renderGate(gate), ...gateIdLine], ratesLines: rLines, followupLines: followupLines(fu.followups, loadFollowupInputs(), now), geo: { reminder: geoReminderLines(geoF.events, now), calendar: geoCalendarLines(geoF.events, now) }, mentor, liquidityLines, sleepLines: sleep.lines, now, macro, pm, sc, levelsMd, planLines: [...plan.lines, ...planIdLines, ...(scenarioLines.length ? ["", "#### 情景推演（持仓，只显示）", "", ...scenarioLines] : [])], matrixLines: renderMatrix(mx, sc.leader), deadCatLines: dc.lines, fixedWatchLines: fw.watchLines, fundFlowLines: fw.flowLines, gexLines, calendar, failed });
 // 4) alarms into the 30-min alert flow (deduped by guid/url)
 if (!values["no-alarms"]) {
   if (pm.alarms.length) store.insert(alarmItems(pm.alarms, now), { stance: "center", tier: 1 }, now);

@@ -66,7 +66,7 @@ export function curl(url: string): Promise<string> {
 export async function fetchCboeRaw(symbol: string): Promise<{ json: unknown; error?: string }> {
   let last = "";
   for (const s of [symbol, `_${symbol}`]) {
-    try { const j = JSON.parse(await curl(`https://cdn.cboe.com/api/global/delayed_quotes/options/${s}.json`)); if (j?.data?.options?.length) return { json: j }; last = "CBOE: no options in response"; }
+    try { const body = await curl(`https://cdn.cboe.com/api/global/delayed_quotes/options/${s}.json`); if (/^\s*</.test(body)) { last = "CBOE 返回 HTML 而非 JSON（多为 403 拒绝访问）"; continue; } const j = JSON.parse(body); if (j?.data?.options?.length) return { json: j }; last = "CBOE: no options in response"; }
     catch (e) { last = (e as Error).message; }
   }
   return { json: null, error: last || "fetch failed" };
@@ -86,8 +86,8 @@ export function cboeQuotes(json: unknown): Array<{ type: "call" | "put"; strike:
   }
   return out;
 }
-const fmtB = (x: number) => { const a = Math.abs(x); return `${x < 0 ? "−" : "+"}$${a >= 1e9 ? (a / 1e9).toFixed(2) + "B" : (a / 1e6).toFixed(0) + "M"}`; };
-const px = (x: number | null) => (x == null ? "—" : x >= 100 ? x.toFixed(0) : x.toFixed(2));
+export const fmtB = (x: number) => { const a = Math.abs(x); return `${x < 0 ? "−" : "+"}$${a >= 1e9 ? (a / 1e9).toFixed(2) + "B" : (a / 1e6).toFixed(0) + "M"}`; };
+export const px = (x: number | null) => (x == null ? "—" : x >= 100 ? x.toFixed(0) : x.toFixed(2));
 export function renderGex(rs: GexOut[]): string[] {
   const ok = rs.filter((r): r is GexResult => r.ok);
   const ts = ok.map((r) => r.asOfUtc).sort().at(-1);

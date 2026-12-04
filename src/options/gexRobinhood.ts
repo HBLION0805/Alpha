@@ -1,0 +1,266 @@
+/**
+ * Second, OPTIONAL GEX source: a saved Robinhood MCP snapshot (data/in/rh-gex/<YYYY-MM-DD>/<SYM>.json).
+ * Alpha never calls the MCP at runtime — an agent saves the raw pages and this module parses them. Pure, no network.
+ * Same naive convention as gex.ts: call GEX = +Γ·OI·100·S²·1%, put GEX = −Γ·OI·100·S²·1% ($ per 1% move).
+ * Robinhood `gamma` is already per $1 move per share (checked against Black-Scholes, ratio 0.92–1.02) → NO unit conversion.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { normPdf } from "./bs.ts";
+import { fmtB, px, type GexOut } from "./gex.ts";
+
+export const RH_GEX_MAX_AGE_H = 18;
+const NY = "America/New_York";
+const etDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: NY });
+const etTime = (iso: string) => `${new Date(iso).toLocaleString("zh-CN", { timeZone: NY, hour12: false })} ET`;
+
+/** Parse saved MCP text: plain JSON, or a text wrapper (newlines/CR stripped, outermost {...} taken). Throws if unparseable. */
+export function parseRhText(text: string): unknown {
+  try { return JSON.parse(text); } catch { /* wrapped MCP output */ }
+  const t = text.replace(/[\r\n]/g, ""), a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a < 0 || b < a) throw new Error("no JSON object found");
+  return JSON.parse(t.slice(a, b + 1));
+}
+/** Snapshot object, or null when the file is missing or unparseable (treated as 数据缺失, never guessed). */
+export function loadRhSnapshot(path: string): unknown | null {
+  if (!existsSync(path)) return null;
+  try { const j = parseRhText(readFileSync(path, "utf8")); return j && typeof j === "object" ? j : null; } catch { return null; }
+}
+
+export interface RhRow { exp: string; cp: "C" | "P"; K: number; oi: number; g: number; iv: number | null }
+export interface RhExcluded { noQuote: number; nullGamma: number; nullOi: number; zeroOi: number; expired: number; outsideExpiries: number }
+export interface RhParsed { symbol: string; spot: number; spotAsOf: string; fetchedAt: string; expiries: string[]; monthly: string | null; windowPct: number; rows: RhRow[]; excluded: RhExcluded }
+type Inst = { id: string; expiration_date: string; strike_price: string; type: "call" | "put" };
+type Q = { instrument_id: string; gamma?: string | null; open_interest?: number | null; implied_volatility?: string | null };
+const pages = (x: unknown): unknown[] => (Array.isArray(x) ? x : x == null ? [] : [x]);
+const num = (x: unknown): number | null => (x == null || x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : null);
+
+export function parseRhSnapshot(snap: unknown): RhParsed {
+  const s = snap as { symbol?: string; spot?: number | string; spotAsOf?: string; fetchedAt?: string; expiries?: string[]; monthly?: string | null; strikeWindowPct?: number; instruments?: unknown; quotes?: unknown };
+  if (!s || typeof s !== "object") throw new Error("Robinhood snapshot: not an object");
+  const spot = num(s.spot);
+  if (!(spot != null && spot > 0)) throw new Error("Robinhood snapshot: no spot");
+  if (!s.fetchedAt || !Number.isFinite(Date.parse(s.fetchedAt))) throw new Error("Robinhood snapshot: no fetchedAt");
+  const expiries = [...new Set(s.expiries ?? [])].sort(), today = etDate(s.fetchedAt);
+  const inst = new Map<string, Inst>();
+  for (const p of pages(s.instruments)) for (const i of ((p as { data?: { instruments?: Inst[] } }).data?.instruments ?? (p as { instruments?: Inst[] }).instruments ?? [])) inst.set(i.id, i);
+  const quotes = new Map<string, Q>();
+  for (const p of pages(s.quotes)) for (const r of ((p as { data?: { results?: Array<{ quote: Q }> } }).data?.results ?? (p as { results?: Array<{ quote: Q }> }).results ?? [])) if (r?.quote?.instrument_id) quotes.set(r.quote.instrument_id, r.quote);
+  const ex: RhExcluded = { noQuote: 0, nullGamma: 0, nullOi: 0, zeroOi: 0, expired: 0, outsideExpiries: 0 };
+  const rows: RhRow[] = [];
+  for (const [id, m] of inst) {
+    const q = quotes.get(id);
+    if (!q) { ex.noQuote++; continue; }
+    if (m.expiration_date < today) { ex.expired++; continue; }
+    if (!expiries.includes(m.expiration_date)) { ex.outsideExpiries++; continue; }
+    const g = num(q.gamma);
+    if (g == null) { ex.nullGamma++; continue; }
+    if (q.open_interest == null || !Number.isFinite(q.open_interest)) { ex.nullOi++; continue; }
+    if (q.open_interest <= 0) { ex.zeroOi++; continue; }
+    const K = num(m.strike_price);
+    if (K == null) { ex.noQuote++; continue; }
+    rows.push({ exp: m.expiration_date, cp: m.type === "call" ? "C" : "P", K, oi: q.open_interest, g, iv: num(q.implied_volatility) });
+  }
+  return { symbol: s.symbol ?? "", spot, spotAsOf: s.spotAsOf ?? "", fetchedAt: s.fetchedAt, expiries, monthly: s.monthly ?? null, windowPct: num(s.strikeWindowPct) ?? 0.05, rows, excluded: ex };
+}
+
+export interface RhGexResult {
+  symbol: string; ok: true; spot: number; asOfUtc: string; expiries: string[]; windowPct: number; net: number; callGex: number; putGex: number;
+  flip: number | null; flipCum: number | null; callWall: number | null; putWall: number | null;
+  perStrike: Array<{ K: number; call: number; put: number; net: number }>; contracts: number; excluded: RhExcluded;
+}
+export type RhGexOut = RhGexResult | { symbol: string; ok: false; error: string };
+const bsGamma = (S: number, K: number, T: number, iv: number, r = 0.04) => { const d1 = (Math.log(S / K) + (r + iv * iv / 2) * T) / (iv * Math.sqrt(T)); return normPdf(d1) / (S * iv * Math.sqrt(T)); };
+
+export function computeRhGex(symbol: string, p: RhParsed, expiries: string[] = p.expiries): RhGexOut {
+  const set = new Set(expiries), rows = p.rows.filter((r) => set.has(r.exp));
+  if (!rows.length) return { symbol, ok: false, error: `Robinhood: no usable contracts for ${expiries.join(",") || "(none)"}` };
+  const S = p.spot, sgn = (r: RhRow) => (r.cp === "C" ? 1 : -1);
+  const gex = (r: RhRow) => sgn(r) * r.g * r.oi * 100 * S * S * 0.01; // gamma per $1/share — used as-is
+  let callGex = 0, putGex = 0;
+  const byK = new Map<number, { call: number; put: number }>();
+  for (const r of rows) {
+    const v = gex(r), b = byK.get(r.K) ?? { call: 0, put: 0 };
+    if (r.cp === "C") { b.call += v; callGex += v; } else { b.put += v; putGex += v; }
+    byK.set(r.K, b);
+  }
+  const perStrike = [...byK].map(([K, b]) => ({ K, call: b.call, put: b.put, net: b.call + b.put })).sort((a, b) => a.K - b.K);
+  let callWall: number | null = null, putWall: number | null = null, cMax = 0, pMin = 0;
+  for (const x of perStrike) { if (x.call > cMax) { cMax = x.call; callWall = x.K; } if (x.put < pMin) { pMin = x.put; putWall = x.K; } }
+  // flip: same as gex.ts (BS gamma re-priced with each contract's IV), grid limited to the fetched strike window
+  const now = Date.parse(p.fetchedAt), live = rows.filter((r) => r.iv != null && r.iv > 0);
+  const T = live.map((r) => Math.max((Date.parse(`${r.exp}T20:00:00Z`) - now) / (365 * 86400_000), 1 / (365 * 24)));
+  const w = p.windowPct, grid = Array.from({ length: 161 }, (_, i) => S * (1 - w + 2 * w * i / 160));
+  const G = grid.map((x) => live.reduce((s, r, i) => s + sgn(r) * bsGamma(x, r.K, T[i]!, r.iv!) * r.oi * 100 * x * x * 0.01, 0));
+  const flips: number[] = [];
+  for (let i = 0; i < grid.length - 1; i++) if (Math.sign(G[i]!) !== Math.sign(G[i + 1]!) && G[i] !== 0) flips.push(grid[i]! - G[i]! * (grid[i + 1]! - grid[i]!) / (G[i + 1]! - G[i]!));
+  const nearest = (xs: number[]) => (xs.length ? xs.reduce((a, b) => (Math.abs(b - S) < Math.abs(a - S) ? b : a)) : null);
+  // flipCum: strike where cumulative per-strike net (lowest strike upward) changes sign, nearest spot
+  const cumFlips: number[] = [];
+  let cum = 0, prev = 0;
+  for (const x of perStrike) { cum += x.net; if (prev !== 0 && cum !== 0 && Math.sign(cum) !== Math.sign(prev)) cumFlips.push(x.K); if (cum !== 0) prev = cum; }
+  return { symbol, ok: true, spot: S, asOfUtc: p.fetchedAt, expiries: [...set].sort(), windowPct: w, net: callGex + putGex, callGex, putGex,
+    flip: nearest(flips), flipCum: nearest(cumFlips), callWall, putWall, perStrike, contracts: rows.length, excluded: p.excluded };
+}
+
+export interface RhGexSet { label: string; expiries: string[]; result: RhGexOut }
+export function rhGexSets(p: RhParsed): RhGexSet[] {
+  const today = etDate(p.fetchedAt), live = p.expiries.filter((e) => e >= today);
+  const cand: Array<[string, string[]]> = [];
+  if (live.length) cand.push(["最近到期", [live[0]!]], ["最近两个到期", live.slice(0, 2)]);
+  if (p.monthly) cand.push(["月度到期", [p.monthly]]);
+  cand.push(["合计", live]);
+  const out: RhGexSet[] = [];
+  for (const [label, ex] of cand) {
+    const k = [...ex].sort().join(",");
+    if (!ex.length) continue;
+    const dup = out.find((x) => [...x.expiries].sort().join(",") === k);
+    if (dup) { dup.label += ` / ${label}`; continue; } // identical set: one row, both labels
+    out.push({ label, expiries: ex, result: computeRhGex(p.symbol, p, ex) });
+  }
+  return out;
+}
+
+export type RhStatus = "ok" | "stale" | "missing";
+export function snapshotFreshness(fetchedAt: string | null | undefined, now: Date | number, maxAgeH = RH_GEX_MAX_AGE_H): { status: RhStatus; ageH: number | null } {
+  const t = fetchedAt ? Date.parse(fetchedAt) : NaN;
+  if (!Number.isFinite(t)) return { status: "missing", ageH: null };
+  const ageH = (Number(now) - t) / 3600_000;
+  return { status: ageH > maxAgeH ? "stale" : "ok", ageH };
+}
+
+export interface RhCompareInput { symbol: string; status: RhStatus; fetchedAt?: string; sets?: RhGexSet[]; path?: string }
+const total = (r: RhCompareInput) => { const s = r.sets?.find((x) => x.label.endsWith("合计"))?.result; return s?.ok ? s : null; };
+const pct = (w: number) => `${+(w * 100).toFixed(2)}%`;
+/** §5.1b: CBOE vs Robinhood side by side. Never reconciles; missing/stale snapshots show no numbers. */
+export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH = RH_GEX_MAX_AGE_H): string[] {
+  const L = ["### 5.1b 两个来源并列（CBOE 延时 vs Robinhood 快照）", "",
+    "两个来源窗口/到期/时间都不同，数字不调和；对不上就并列写出。墙位/翻转位/正负 gamma 的含义均为**推断**。", "",
+    "| 标的 | 来源 | 时间 (ET) | 到期范围 | 现价 | 净 GEX（每 1%） | 翻转位 | Call 墙 | Put 墙 |", "|---|---|---|---|---|---|---|---|---|"];
+  const syms = [...new Set([...cboe.map((r) => r.symbol), ...rh.map((r) => r.symbol)])];
+  const dash = "| — | — | — | — | — | — |";
+  const detail: string[] = [];
+  for (const sym of syms) {
+    const c = cboe.find((r) => r.symbol === sym), r = rh.find((x) => x.symbol === sym);
+    if (!c) L.push(`| ${sym} | CBOE | 数据缺失 ${dash}`);
+    else if (!c.ok) L.push(`| ${sym} | CBOE | 不可用（${c.error}） ${dash}`);
+    else L.push(`| ${sym} | CBOE | ${etTime(c.asOfUtc)} | 45 天内全部 | ${px(c.spot)} | ${fmtB(c.net)} | ${px(c.flip)} | ${px(c.callWall)} | ${px(c.putWall)} |`);
+    const t = r?.status === "ok" ? total(r) : null;
+    if (!r || r.status === "missing") L.push(`| ${sym} | Robinhood | 数据缺失 ${dash}`);
+    else if (r.status === "stale") L.push(`| ${sym} | Robinhood | 快照过期（抓取于 ${r.fetchedAt ? etTime(r.fetchedAt) : "未知"}，>${maxAgeH}h） ${dash}`);
+    else if (!t) { const e = r.sets?.find((x) => x.label.endsWith("合计"))?.result; L.push(`| ${sym} | Robinhood | 不可用（${e && !e.ok ? e.error : "无可用合约"}） ${dash}`); }
+    else L.push(`| ${sym} | Robinhood | ${etTime(t.asOfUtc)} | ${t.expiries.map((e) => e.slice(5)).join("、")} | ${px(t.spot)} | ${fmtB(t.net)} | ${px(t.flip)} | ${px(t.callWall)} | ${px(t.putWall)} |`);
+    if (!t || !r) continue;
+    detail.push("", `**${sym} Robinhood 分到期**`, "", "| 组合 | 到期 | 净 GEX | 翻转位 | 累计翻转位 | Call 墙 | Put 墙 | 合约数 |", "|---|---|---|---|---|---|---|---|");
+    for (const s of r.sets ?? []) {
+      const x = s.result, ex = s.expiries.map((e) => e.slice(5)).join("、");
+      detail.push(x.ok ? `| ${s.label} | ${ex} | ${fmtB(x.net)} | ${px(x.flip)} | ${px(x.flipCum)} | ${px(x.callWall)} | ${px(x.putWall)} | ${x.contracts} |` : `| ${s.label} | ${ex} | 不可用（${x.error}） | — | — | — | — | — |`);
+    }
+    const e = t.excluded;
+    detail.push("", `- 剔除：无报价 ${e.noQuote}，gamma 缺失 ${e.nullGamma}，OI 缺失 ${e.nullOi}，OI=0 ${e.zeroOi}（不参与计算）`);
+    if (c?.ok) {
+      const diff: string[] = [];
+      if (Math.sign(c.net) !== Math.sign(t.net)) diff.push(`净 GEX 符号（CBOE ${fmtB(c.net)} vs RH ${fmtB(t.net)}）`);
+      if (c.flip != null && t.flip != null && Math.abs(c.flip - t.flip) > 0.01 * t.spot) diff.push(`翻转位（${px(c.flip)} vs ${px(t.flip)}）`);
+      if (c.callWall !== t.callWall) diff.push(`Call 墙（${px(c.callWall)} vs ${px(t.callWall)}）`);
+      if (c.putWall !== t.putWall) diff.push(`Put 墙（${px(c.putWall)} vs ${px(t.putWall)}）`);
+      detail.push(diff.length ? `- ⚠️ 两源不一致：${diff.join("；")} （不调和，并列显示；推断：差异可能来自窗口/到期/延时/OI 更新时间）` : "- 两源方向一致（净 GEX 同号）");
+    }
+    const day = (r.fetchedAt ?? t.asOfUtc) ? etDate(r.fetchedAt ?? t.asOfUtc) : "<date>";
+    detail.push(`- 数据：Robinhood MCP（只读）快照 ${r.path ?? `data/in/rh-gex/${day}/${sym}.json`}，行权价窗口 ±${pct(t.windowPct)}，gamma 单位为每 $1/股（与 BS 校验一致，未换算）。`);
+  }
+  L.push(...detail, "");
+  return L;
+}
+
+// ---- snapshot assembly + fetch plan (pure) ----
+/** Default strike window ±5% around spot (index ETFs). Single stocks with wide moves (NVDA-like) may use 0.10 (`--window 0.10`). */
+export const RH_GEX_WINDOW_PCT = 0.05;
+const ymd = (y: number, m: number, d: number) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+/** Third Friday of month `m` (1-12) of year `y`, YYYY-MM-DD. thirdFriday(2026, 12) = "2026-12-18". */
+export function thirdFriday(y: number, m: number): string {
+  const dow1 = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+  return ymd(y, m, 1 + ((5 - dow1 + 7) % 7) + 14);
+}
+const isThirdFriday = (d: string) => d === thirdFriday(Number(d.slice(0, 4)), Number(d.slice(5, 7)));
+const dayBefore = (d: string) => new Date(Date.parse(`${d}T12:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+
+/**
+ * Expirations to fetch: nearest 2 on/after `today` + the monthly (third Friday; the Thursday before when that Friday is an exchange
+ * holiday and only the Thursday is listed) of the current month, or next month once this month's has passed. Never a past date.
+ */
+export function planRhGex(chainExpirations: string[], today: string): { expiries: string[]; monthly: string | null } {
+  const fut = [...new Set(chainExpirations.filter((d) => /^\d{4}-\d\d-\d\d$/.test(d) && d >= today))].sort(), set = new Set(fut);
+  let monthly: string | null = null;
+  const y = Number(today.slice(0, 4)), m = Number(today.slice(5, 7));
+  for (const [yy, mm] of [[y, m], m === 12 ? [y + 1, 1] : [y, m + 1]] as Array<[number, number]>) {
+    const tf = thirdFriday(yy, mm), c = set.has(tf) ? tf : set.has(dayBefore(tf)) ? dayBefore(tf) : null;
+    if (c && c >= today) { monthly = c; break; }
+  }
+  const expiries = [...new Set([...fut.slice(0, 2), ...(monthly ? [monthly] : [])])].sort();
+  return { expiries, monthly };
+}
+
+type Obj = Record<string, unknown>;
+const body = (p: unknown): Obj => { const o = (p ?? {}) as Obj; return (o.data && typeof o.data === "object" ? o.data : o) as Obj; };
+export type RhPageKind = "equity" | "chain" | "instruments" | "optionQuotes" | "unknown";
+/** Classify one raw MCP page (already parsed JSON). */
+export function classifyRhPage(p: unknown): RhPageKind {
+  const b = body(p);
+  if (Array.isArray(b.instruments)) return "instruments";
+  if (Array.isArray(b.chains)) return "chain";
+  const rs = Array.isArray(b.results) ? (b.results as Array<{ quote?: Obj }>) : [];
+  if (rs.some((r) => r?.quote?.instrument_id)) return "optionQuotes";
+  if (rs.some((r) => r?.quote && (r.quote.symbol || r.quote.last_trade_price))) return "equity";
+  return "unknown";
+}
+
+export interface AssembleOpts { symbol: string; pages: unknown[]; expiries?: string[]; monthly?: string | null; windowPct?: number; now: Date }
+/**
+ * Build a snapshot (schema read by parseRhSnapshot) from raw pages. Instruments/quotes deduped by id (first wins); instruments of
+ * another chain_symbol dropped. An unquoted instrument outside spot×(1±window) or outside the expiries was never meant to be fetched:
+ * it is dropped (counted) so `noQuote` only counts real gaps. Throws when there is no spot or no option quotes — never invents either.
+ */
+export function assembleRhSnapshot(o: AssembleOpts) {
+  const sym = o.symbol.toUpperCase(), w = o.windowPct ?? RH_GEX_WINDOW_PCT;
+  let spot: number | null = null, spotAsOf = "", equity: unknown = null, fetchedAt = "";
+  const inst = new Map<string, Inst>(), quoted = new Map<string, Q>();
+  const kinds: Record<RhPageKind, number> = { equity: 0, chain: 0, instruments: 0, optionQuotes: 0, unknown: 0 };
+  for (const p of o.pages) {
+    const k = classifyRhPage(p), b = body(p);
+    kinds[k]++;
+    if (k === "equity" && spot == null) {
+      const r = (b.results as Array<{ symbol?: string; quote?: Obj }>).find((x) => String(x?.quote?.symbol ?? x?.symbol ?? "").toUpperCase() === sym);
+      const v = num(r?.quote?.last_trade_price);
+      if (r && v != null && v > 0) { spot = v; spotAsOf = String(r.quote!.venue_last_trade_time ?? r.quote!.updated_at ?? ""); equity = p; }
+    } else if (k === "instruments") {
+      for (const i of b.instruments as Array<Inst & { chain_symbol?: string }>) if (i?.id && !inst.has(i.id) && (!i.chain_symbol || i.chain_symbol.toUpperCase() === sym)) inst.set(i.id, i);
+    } else if (k === "optionQuotes") {
+      for (const r of b.results as Array<{ quote?: Q & { updated_at?: string } }>) {
+        const q = r?.quote;
+        if (!q?.instrument_id || quoted.has(q.instrument_id)) continue;
+        quoted.set(q.instrument_id, q);
+        if (q.updated_at && Date.parse(q.updated_at) > (Date.parse(fetchedAt) || 0)) fetchedAt = q.updated_at;
+      }
+    }
+  }
+  if (spot == null) throw new Error(`Robinhood snapshot ${sym}: no equity quote / last_trade_price for ${sym} in ${o.pages.length} pages`);
+  if (!quoted.size) throw new Error(`Robinhood snapshot ${sym}: no option quotes in ${o.pages.length} pages`);
+  const quotedExp = [...inst.values()].filter((i) => quoted.has(i.id)).map((i) => i.expiration_date);
+  const expiries = o.expiries?.length ? [...new Set(o.expiries)].sort() : [...new Set(quotedExp)].sort();
+  const monthly = o.monthly !== undefined ? o.monthly : (expiries.find(isThirdFriday) ?? null);
+  const lo = spot * (1 - w), hi = spot * (1 + w), exps = new Set(expiries);
+  let outsideWindow = 0, outsideExpiries = 0;
+  const kept = [...inst.values()].filter((i) => {
+    if (quoted.has(i.id)) return true;
+    if (!exps.has(i.expiration_date)) { outsideExpiries++; return false; }
+    const K = Number(i.strike_price);
+    if (!(K >= lo && K <= hi)) { outsideWindow++; return false; }
+    return true;
+  });
+  return {
+    symbol: sym, source: "robinhood-mcp", fetchedAt: fetchedAt || o.now.toISOString(), spot, spotAsOf, expiries, monthly,
+    strikeWindowPct: w, equity, instruments: [{ data: { instruments: kept } }], quotes: [{ data: { results: [...quoted.values()].map((quote) => ({ quote })) } }],
+    counts: { pages: { total: o.pages.length, ...kinds }, instruments: kept.length, quotes: quoted.size, droppedUnquotedOutsideWindow: outsideWindow, droppedUnquotedOutsideExpiries: outsideExpiries },
+  };
+}
+export type RhSnapshot = ReturnType<typeof assembleRhSnapshot>;
