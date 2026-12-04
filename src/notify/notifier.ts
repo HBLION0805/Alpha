@@ -114,6 +114,9 @@ export function carrySkips(statusPath: string, st: NotifierState, now: Date = ne
 
 const statKey = (f: string) => { try { const s = statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return "missing"; } };
 const lag = (from: unknown, to: Date) => { const t = typeof from === "string" ? Date.parse(from) : NaN; return Number.isFinite(t) ? ((to.getTime() - t) / 1000).toFixed(1) : "na"; };
+/** drop lone UTF-16 surrogates (Telegram 400s on them) and turn control chars into spaces */
+export const sanitizeText = (s: string): string =>
+  s.replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "").replace(/[\u0000-\u001F\u007F-\u009F]/g, " ");
 const short = (s: unknown, n = 80) => { const t = typeof s === "string" ? s.replace(/\s+/g, " ") : "数据缺失"; return t.length > n ? `${t.slice(0, n)}…` : t; };
 
 /** load the cursor, or (first run / corrupt cursor) start at EOF without sending anything; returns false when it just initialized */
@@ -216,8 +219,14 @@ export async function processPending(o: ProcessOpts): Promise<ProcessResult> {
       st.poison.set(key, tries);
       if (tries < POISON_TRIES) { fail(r, where); return { sent, skipped, pending: true, note: "send failed" }; }
       // poison line: Telegram keeps rejecting this message (400). Tell the user FIRST; only an accepted notice lets us skip.
-      const headline = short(redact(typeof row.headline === "string" ? row.headline : "数据缺失", secrets));
-      const n = await send(`⚠ Alpha：一条警报被 Telegram 拒绝（400）已跳过：${etShort(row.at)} ${short(headline, 60)}，见 alerts.jsonl 第 ${e.lineNo} 行`);
+      const headline = sanitizeText(short(sanitizeText(redact(typeof row.headline === "string" ? row.headline : "数据缺失", secrets))));
+      let n = await send(`⚠ Alpha：一条警报被 Telegram 拒绝（400）已跳过：${etShort(row.at)} ${sanitizeText(short(headline, 60))}，见 alerts.jsonl 第 ${e.lineNo} 行`);
+      if (!n.ok && n.status === 400) {
+        // the headline itself may be what Telegram rejects: fall back at once to a notice built only from fixed text, the
+        // line number and the ET time. A 400 on THIS one cannot be about our content → chat-wide (handled below: kept, backed off)
+        log(`skip notice for line ${e.lineNo} got 400 (${redact(n.description, secrets)}); sending the fixed-text fallback`);
+        n = await send(`⚠ Alpha：alerts.jsonl 第 ${e.lineNo} 行的警报被 Telegram 拒绝（400）已跳过（${etShort(row.at)}）`);
+      }
       if (!n.ok) {
         // the notice failing (any status, 400 included) means we cannot tell the user: global failure, the line stays at the head;
         // the poison count is kept, so the next pass retries the line normally first and only then the notice

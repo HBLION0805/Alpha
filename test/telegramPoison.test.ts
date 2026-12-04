@@ -36,8 +36,9 @@ test("poison line: notice rejected (400 or network) → not skipped, cursor unch
     for (let i = 0; i < 5; i++) { await r.run(); r.tick(300_000); }
     assert.equal(r.cursor().lineCount, 0, "cursor unchanged"); assert.equal(r.st.skipped, 0); assert.equal(r.st.poison.size, 1);
     assert.equal(r.texts.filter((t) => headlineOf(t) === "only poison").length, 5, "the line is retried normally on every pass");
-    assert.equal(r.texts.filter((t) => t.startsWith("⚠")).length, 3, "notice only after the 3rd, 4th, 5th 400");
-    assert.ok(r.texts.every((t, i) => !t.startsWith("⚠") || headlineOf(r.texts[i - 1]!) === "only poison"), "line first, then notice");
+    // a 400 on the headline notice is followed at once by the fixed-text fallback (also rejected here)
+    assert.equal(r.texts.filter((t) => t.startsWith("⚠")).length, noticeFail === bad400 ? 6 : 3, "notice only after the 3rd, 4th, 5th 400");
+    assert.ok(r.texts.every((t, i) => !t.startsWith("⚠") || headlineOf(r.texts[i - 1]!) === "only poison" || r.texts[i - 1]!.startsWith("⚠ Alpha：一条")), "line first, then notice (then fallback)");
     assert.ok(!r.texts.some((t) => headlineOf(t) === "next"), "next line never overtakes");
     const s = r.status();
     assert.equal(s.ok, false); assert.equal(s.skipped, undefined); assert.equal(s.failures, 5);
@@ -129,4 +130,38 @@ test("backlog: ≤10 fresh rows (unparseable at counts as fresh) → no digest; 
   assert.equal(r2.texts[0], "跳过 1 条较早警报（数据缺失–数据缺失），见 alerts.jsonl");
   assert.deepEqual(r2.texts.slice(1).map(headlineOf), Array.from({ length: 10 }, (_, i) => `x${i + 1}`));
   assert.equal(r2.cursor().lineCount, 11);
+});
+
+test("headline notice 400 → fixed-text fallback accepted → line skipped, later lines delivered", async () => {
+  const r = await rig((text) => (text.startsWith("⚠ Alpha：一条") ? bad400 : headlineOf(text) === "bad \uD800 headline" ? bad400 : OK));
+  const later = ET(T0 + 2 * 3600_000);
+  r.add(row("bad \uD800 headline", later), row("NEXT", later));
+  for (let i = 0; i < 3; i++) { await r.run(); r.tick(10_000); }
+  assert.equal(r.cursor().lineCount, 2);
+  assert.deepEqual(r.accepted.map((t) => headlineOf(t) ?? t), ["⚠ Alpha：alerts.jsonl 第 1 行的警报被 Telegram 拒绝（400）已跳过（12-04 12:00 ET）", "NEXT"]);
+  assert.ok(!r.accepted[0]!.includes("headline"), "fallback has no headline text");
+  assert.equal(r.st.skipped, 1);
+  assert.ok(!/[\uD800-\uDFFF]/.test(r.status().lastSkipped.headline), "stored headline sanitized");
+});
+
+test("headline notice 400 and fallback 400 → nothing skipped, backed off (no tight loop)", async () => {
+  const r = await rig((text) => (text.startsWith("⚠") ? bad400 : headlineOf(text) === "poison" ? bad400 : OK));
+  const later = ET(T0 + 2 * 3600_000);
+  r.add(row("poison", later), row("NEXT", later));
+  await r.run(); r.tick(10_000); await r.run(); r.tick(10_000); await r.run();
+  assert.equal(r.texts.filter((t) => t.startsWith("⚠")).length, 2, "notice then fallback, once");
+  assert.ok(r.st.nextTryAt > r.now(), "backing off");
+  const n = r.texts.length;
+  for (let i = 0; i < 20; i++) await r.run(); // no clock advance: must be held by backoff
+  assert.equal(r.texts.length, n, "no sends while backing off");
+  assert.equal(r.cursor().lineCount, 0); assert.equal(r.st.skipped, 0);
+  assert.ok(!r.texts.some((t) => headlineOf(t) === "NEXT"));
+  assert.equal(r.status().ok, false);
+});
+
+test("sanitizeText drops lone surrogates and control chars, keeps pairs", async () => {
+  const { sanitizeText } = await import("../src/notify/notifier.ts");
+  assert.equal(sanitizeText("a\uD800b\uDC00c"), "abc");
+  assert.equal(sanitizeText("x\u0007y\nz"), "x y z");
+  assert.equal(sanitizeText("ok 😀"), "ok 😀");
 });
