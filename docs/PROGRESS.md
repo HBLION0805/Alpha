@@ -12,6 +12,13 @@ _Last updated 2026-11-09 ET (drop unfinished Robinhood daily bars. Previously: b
 
 **Delivery is handled:** the 30-minute weekday routine `alpha-2` (08:00–18:30 ET) runs the alerts and messages the user, starting 2026-10-15. The CPI lag on 10/14 happened only because routines had not started yet.
 
+## 2026-12-04 — GEX second source: Robinhood MCP snapshots (READ-ONLY)
+- `src/options/gexRobinhood.ts`: parse/compute a saved snapshot (`data/in/rh-gex/<date>/<SYM>.json`), same naive GEX convention as CBOE; Robinhood gamma is per $1/share (BS check near ATM ratio 0.92–1.02, no conversion). `assembleRhSnapshot` (raw pages → snapshot; no spot / no quotes → error, never invented), `planRhGex` (nearest 2 expiries + third-Friday monthly), `RH_GEX_WINDOW_PCT` ±5%.
+- `src/options/gexRhStore.ts`: atomic write, `latestRhSnapshot`, `loadRhForSymbols` (missing / stale >18h / ok), optional `refreshRhGex` over the read-only `ChainSource`. `npm run gex-rh` (`--status` / `--build` / `--plan` / `--refresh` / `--show`).
+- Brief §5.1b: CBOE and Robinhood side by side, never reconciled; offline → CBOE rows 不可用（离线）; a missing/stale snapshot never fails the brief. config/gex.json `rhSymbols` / `rhMaxAgeH` / `rhWindowPct`. Routine: docs/ROUTINE_GEX_RH.md. Tests: test/gexRobinhood.test.ts, test/gexRhCli.test.ts.
+- Review fixes (EL, PR #39): snapshot `coverage` metadata (listing reaches lo/hi per expiry×call/put, edge strikes quoted, planned expiries from the chain page incl. holiday-Thursday monthly, paging truncated) → `⚠️ 覆盖不全` row in §5.1b; viewer-now expiry rule (past expiries and same-day after 16:15 ET dropped); snapshot time in the future (>0.1h) = 不可用; future quote times ignored; flip/walls outside the window shown as `窗口内无翻转（±x%）` / `（窗口边缘）`; window % in the 到期范围 cell; per-symbol window (`rhWindowPctBySymbol`, NVDA ±10%); symbol/date validated before file paths; `--batches` prints ≤20-id quote batches.
+- Coverage now SPY, QQQ, NVDA, IWM, SMH. CBOE delayed quotes return HTTP 403 to the box since 2026-12-04: per DK/HBL, Robinhood only for now, no workaround; §5.1b says so. docs/ROUTINE_GEX_RH.md is the final, self-contained routine for the ~15:45 ET trading-day refresh. Tests: test/gexRhCoverage.test.ts, test/gexRhRender.test.ts, test/gexRhConfig.test.ts.
+
 ## Status
 
 | Goal | Modules | Wired into run.sh | Actually ran | Status |
