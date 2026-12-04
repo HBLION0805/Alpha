@@ -41,7 +41,7 @@ export interface RhCoverage {
   listedInWindow: number; quotedInWindow: number; ratio: number; pagingTruncated: boolean; futureQuoteTimes: number; complete: boolean; reasons: string[];
 }
 export interface RhParsed { symbol: string; spot: number; spotAsOf: string; fetchedAt: string; expiries: string[]; monthly: string | null; windowPct: number; rows: RhRow[]; excluded: RhExcluded; coverage: RhCoverage | null }
-type Inst = { id: string; expiration_date: string; strike_price: string; type: "call" | "put" };
+type Inst = { id: string; expiration_date: string; strike_price: string; type: "call" | "put"; state?: string | null };
 type Q = { instrument_id: string; gamma?: string | null; open_interest?: number | null; implied_volatility?: string | null };
 const pages = (x: unknown): unknown[] => (Array.isArray(x) ? x : x == null ? [] : [x]);
 const num = (x: unknown): number | null => (x == null || x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : null);
@@ -141,9 +141,15 @@ export function snapshotFreshness(fetchedAt: string | null | undefined, now: Dat
   return { status: ageH < -0.1 ? "invalid" : ageH > maxAgeH ? "stale" : "ok", ageH };
 }
 
-export interface RhCompareInput { symbol: string; status: RhStatus; fetchedAt?: string; sets?: RhGexSet[]; path?: string }
+export interface RhCompareInput { symbol: string; status: RhStatus; fetchedAt?: string; sets?: RhGexSet[]; path?: string; coverage?: RhCoverage | null }
 const total = (r: RhCompareInput) => { const s = r.sets?.find((x) => x.label.endsWith("合计"))?.result; return s?.ok ? s : null; };
 const pct = (w: number) => `${+(w * 100).toFixed(2)}%`;
+/** Flip / walls are only searched inside the fetched strike window: say so instead of a bare "—"; a wall on the outermost strike is marked. */
+const flipTxt = (x: RhGexResult) => (x.flip == null ? `窗口内无翻转（±${pct(x.windowPct)}）` : px(x.flip));
+const cumTxt = (x: RhGexResult) => (x.flipCum == null ? "窗口内无" : px(x.flipCum));
+const wallTxt = (x: RhGexResult, k: number | null) => `${px(k)}${k != null && (k === x.perStrike[0]?.K || k === x.perStrike.at(-1)?.K) ? "（窗口边缘）" : ""}`;
+const covWarn = (c: RhCoverage | null | undefined) => (c == null ? "⚠️ 覆盖未知（旧快照无 coverage 元数据）"
+  : c.complete ? null : `⚠️ 覆盖不全：${c.reasons.slice(0, 3).join("；")}${c.reasons.length > 3 ? ` 等 ${c.reasons.length} 条` : ""}`);
 /** §5.1b: CBOE vs Robinhood side by side. Never reconciles; missing/stale snapshots show no numbers. */
 export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH = RH_GEX_MAX_AGE_H): string[] {
   const L = ["### 5.1b 两个来源并列（CBOE 延时 vs Robinhood 快照）", "",
@@ -163,15 +169,17 @@ export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH =
     else if (r.status === "invalid") L.push(`| ${sym} | Robinhood | 不可用（快照时间在未来，检查时钟） ${dash}`);
     else if (r.status === "stale") L.push(`| ${sym} | Robinhood | 快照过期（抓取于 ${r.fetchedAt ? etTime(r.fetchedAt) : "未知"}，>${maxAgeH}h） ${dash}`);
     else if (!t) { const e = r.sets?.find((x) => x.label.endsWith("合计"))?.result; L.push(`| ${sym} | Robinhood | 不可用（${e && !e.ok ? e.error : "无可用合约"}） ${dash}`); }
-    else L.push(`| ${sym} | Robinhood | ${etTime(t.asOfUtc)} | ${t.expiries.map((e) => e.slice(5)).join("、")} | ${px(t.spot)} | ${fmtB(t.net)} | ${px(t.flip)} | ${px(t.callWall)} | ${px(t.putWall)} |`);
+    else L.push(`| ${sym} | Robinhood | ${etTime(t.asOfUtc)} | ${t.expiries.map((e) => e.slice(5)).join("、")} · ±${pct(t.windowPct)} | ${px(t.spot)} | ${fmtB(t.net)} | ${flipTxt(t)} | ${wallTxt(t, t.callWall)} | ${wallTxt(t, t.putWall)} |`);
     if (!t || !r) continue;
+    const warn = covWarn(r.coverage); // numbers above stay as computed; this row is what makes a partial/unknown listing visible
+    if (warn) L.push(`| ${sym} | Robinhood | ${warn} | — | — | — | — | — | — |`);
     detail.push("", `**${sym} Robinhood 分到期**`, "", "| 组合 | 到期 | 净 GEX | 翻转位 | 累计翻转位 | Call 墙 | Put 墙 | 合约数 |", "|---|---|---|---|---|---|---|---|");
     for (const s of r.sets ?? []) {
       const x = s.result, ex = s.expiries.map((e) => e.slice(5)).join("、");
-      detail.push(x.ok ? `| ${s.label} | ${ex} | ${fmtB(x.net)} | ${px(x.flip)} | ${px(x.flipCum)} | ${px(x.callWall)} | ${px(x.putWall)} | ${x.contracts} |` : `| ${s.label} | ${ex} | 不可用（${x.error}） | — | — | — | — | — |`);
+      detail.push(x.ok ? `| ${s.label} | ${ex} | ${fmtB(x.net)} | ${flipTxt(x)} | ${cumTxt(x)} | ${wallTxt(x, x.callWall)} | ${wallTxt(x, x.putWall)} | ${x.contracts} |` : `| ${s.label} | ${ex} | 不可用（${x.error}） | — | — | — | — | — |`);
     }
-    const e = t.excluded;
-    detail.push("", `- 剔除：无报价 ${e.noQuote}，gamma 缺失 ${e.nullGamma}，OI 缺失 ${e.nullOi}，OI=0 ${e.zeroOi}（不参与计算）`);
+    const e = t.excluded, cv = r.coverage;
+    detail.push("", `- 剔除：无报价 ${e.noQuote}，gamma 缺失 ${e.nullGamma}，OI 缺失 ${e.nullOi}，OI=0 ${e.zeroOi}，已过期 ${e.expired}，非计划到期 ${e.outsideExpiries}（不参与计算）；${cv ? `覆盖率 ${cv.quotedInWindow}/${cv.listedInWindow}（${Math.round(cv.ratio * 100)}%）` : "覆盖率 未知"}`);
     if (c?.ok) {
       const diff: string[] = [];
       if (Math.sign(c.net) !== Math.sign(t.net)) diff.push(`净 GEX 符号（CBOE ${fmtB(c.net)} vs RH ${fmtB(t.net)}）`);
@@ -290,13 +298,32 @@ export function assembleRhSnapshot(o: AssembleOpts) {
 }
 export type RhSnapshot = ReturnType<typeof assembleRhSnapshot>;
 
+const isActive = (i: Inst) => i.state == null || i.state === "active";
+const edgeMiss = (e: string, t: string, ks: number[], lo: number, hi: number): string | null => {
+  const f = (x: number) => +x.toFixed(2), miss = [...(ks.some((k) => k <= lo) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi) ? [] : [["上沿", f(hi)]])];
+  return miss.length ? `${e} ${t} 行权价未覆盖到${miss.map((m) => m[0]).join("/")} ${miss.map((m) => m[1]).join("/")}` : null;
+};
+/** Listing-only edge check (before any quote is fetched): per planned expiry × right, does the listing reach both band edges? */
+export function rhListingGaps(all: Inst[], planned: string[], lo: number, hi: number): string[] {
+  const out: string[] = [];
+  for (const e of planned) for (const t of ["call", "put"] as const) {
+    const ks = all.filter((i) => i.expiration_date === e && i.type === t && isActive(i)).map((i) => Number(i.strike_price));
+    const m = ks.length ? edgeMiss(e, t, ks, lo, hi) : `${e} 无 ${t} 合约`;
+    if (m) out.push(m);
+  }
+  return out;
+}
+
 /**
  * Coverage of a ±window snapshot, from ALL listed instruments (before unquoted ones are dropped). chainWindow.windowComplete is not
  * reused: it answers "are N strikes each side of spot listed yet" for chains.ts and needs ascending pages; here the window is a price
  * band, so the listing must reach both band edges per expiry × right and the edge strikes must actually be quoted.
+ * Ratio definition: listedInWindow = distinct ACTIVE listed instruments with a planned expiry and lo ≤ K ≤ hi; quotedInWindow = the
+ * subset of those that have a quote. Quotes outside the band or the planned expiries (e.g. QQQ 2026-12-04: 6 quotes at K=625 just
+ * below lo=625.30, fetched with an earlier spot) count on neither side, so the ratio never exceeds 100%.
  */
 export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], plannedFrom: RhCoverage["plannedFrom"], lo: number, hi: number, pagingTruncated: boolean, futureQuoteTimes: number): RhCoverage {
-  const reasons: string[] = [], perExpiry: RhCoverage["perExpiry"] = {}, missingExpiries: string[] = [], f = (x: number) => +x.toFixed(2);
+  const reasons: string[] = [], perExpiry: RhCoverage["perExpiry"] = {}, missingExpiries: string[] = [];
   if (!planned.length) reasons.push("无计划到期");
   if (plannedFrom === "quoted") reasons.push("无 chain 页，到期计划未核对");
   if (pagingTruncated) reasons.push("instrument 翻页在 maxPages 处停止");
@@ -304,18 +331,41 @@ export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], 
   for (const e of planned) {
     const pe = (perExpiry[e] = { calls: 0, puts: 0, minK: null as number | null, maxK: null as number | null });
     for (const t of ["call", "put"] as const) {
-      const ofT = all.filter((i) => i.expiration_date === e && i.type === t), ks = ofT.map((i) => Number(i.strike_price));
+      const ofT = all.filter((i) => i.expiration_date === e && i.type === t && isActive(i)), ks = ofT.map((i) => Number(i.strike_price));
       const qk = ofT.filter((i) => quoted.has(i.id)).map((i) => Number(i.strike_price)), inW = ks.filter((k) => k >= lo && k <= hi);
       listedInWindow += inW.length; quotedInWindow += qk.filter((k) => k >= lo && k <= hi).length;
       if (t === "call") pe.calls = qk.length; else pe.puts = qk.length;
       if (qk.length) { pe.minK = Math.min(pe.minK ?? Infinity, ...qk); pe.maxK = Math.max(pe.maxK ?? -Infinity, ...qk); }
       if (!qk.length) { reasons.push(`${e} 无 ${t} 报价`); continue; }
-      const miss = [...(ks.some((k) => k <= lo) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi) ? [] : [["上沿", f(hi)]])];
-      if (miss.length) reasons.push(`${e} ${t} 行权价未覆盖到${miss.map((m) => m[0]).join("/")} ${miss.map((m) => m[1]).join("/")}`);
+      const miss = edgeMiss(e, t, ks, lo, hi);
+      if (miss) reasons.push(miss);
       for (const k of new Set(inW.length ? [Math.min(...inW), Math.max(...inW)] : [])) if (!qk.includes(k)) reasons.push(`${e} ${t} 窗口边缘行权价 ${k} 无报价`);
     }
     if (!pe.calls && !pe.puts) missingExpiries.push(e);
   }
   return { lo, hi, planned, plannedFrom, missingExpiries, perExpiry, listedInWindow, quotedInWindow, ratio: listedInWindow ? quotedInWindow / listedInWindow : 0,
     pagingTruncated, futureQuoteTimes, complete: !reasons.length, reasons };
+}
+
+/**
+ * Quote batches for a routine bot (no hand filtering): spot from the equity page, planned expiries from the chain page (planRhGex),
+ * ids of ACTIVE instruments with a planned expiry and lo ≤ K ≤ hi, chunked ≤ `size`. `gaps` = listing edge gaps (rhListingGaps).
+ */
+export function rhQuoteBatches(symbol: string, pagesIn: unknown[], today: string, w: number, size = 20) {
+  const sym = symbol.toUpperCase(), all = new Map<string, Inst>();
+  let spot: number | null = null; const chainExp: string[] = [];
+  for (const p of pagesIn) {
+    const k = classifyRhPage(p), b = body(p);
+    if (k === "equity" && spot == null) spot = num((b.results as Array<{ quote?: Obj }>).find((x) => String(x?.quote?.symbol ?? "").toUpperCase() === sym)?.quote?.last_trade_price);
+    else if (k === "chain") chainExp.push(...expirationsFromChain(p));
+    else if (k === "instruments") for (const i of b.instruments as Array<Inst & { chain_symbol?: string }>) if (i?.id && !all.has(i.id) && (!i.chain_symbol || i.chain_symbol.toUpperCase() === sym)) all.set(i.id, i);
+  }
+  if (!(spot != null && spot > 0)) throw new Error(`${sym}: no equity quote / last_trade_price`);
+  const plan = planRhGex(chainExp, today);
+  if (!plan.expiries.length) throw new Error(`${sym}: no chain page / no expirations on/after ${today}`);
+  const lo = spot * (1 - w), hi = spot * (1 + w), exps = new Set(plan.expiries), list = [...all.values()];
+  const want = list.filter((i) => isActive(i) && exps.has(i.expiration_date) && Number(i.strike_price) >= lo && Number(i.strike_price) <= hi);
+  const ks = want.map((i) => Number(i.strike_price)), batches: string[][] = [];
+  for (let i = 0; i < want.length; i += size) batches.push(want.slice(i, i + size).map((x) => x.id));
+  return { symbol: sym, spot, lo, hi, plan, batches, count: want.length, minK: ks.length ? Math.min(...ks) : null, maxK: ks.length ? Math.max(...ks) : null, gaps: rhListingGaps(list, plan.expiries, lo, hi) };
 }

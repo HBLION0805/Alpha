@@ -4,7 +4,12 @@
  *   --status (default)  newest snapshot per rhSymbols (config/gex.json; ALPHA_RH_GEX_SYMBOLS overrides): ✅ / ⚠️ 快照过期 / ❔ 数据缺失
  *   --build SYM --raw dir [--date d] [--expiries a,b] [--monthly d] [--window 0.05]   raw MCP pages (*.json/*.txt) → snapshot (atomic)
  *   --plan SYM --chain file [--spot X]   expirations + strike range to fetch, and the MCP call recipe
+ *   --batches SYM --raw dir [--window w]   equity+chain+instrument pages → one JSON array (≤20 ids) per line for get_option_quotes;
+ *                       stderr summary; exit 3 when the listing does not reach both window edges for every planned expiry × right
  *   --refresh [--source module]   fetch rhSymbols through an injected READ-ONLY ChainSource (ALPHA_CHAIN_SOURCE); none → exit 2
+ *     ⚠️ --source / ALPHA_CHAIN_SOURCE dynamically imports and RUNS arbitrary code. This CLI only calls the 4 ChainSource read methods
+ *     (equityQuotes / optionChain / optionInstruments / optionQuotes) but cannot enforce read-only behaviour inside that module —
+ *     only point it at a trusted module exposing exactly those read methods.
  *   --show [--offline]   §5.1 CBOE (skipped offline) + §5.1b side-by-side; writes data/out/gex-rh-latest.json
  */
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -14,17 +19,17 @@ import { parseArgs } from "node:util";
 import { expirationsFromChain, type ChainSource } from "../options/chainRefresh.ts";
 import { QUOTE_BATCH } from "../options/chainWindow.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
-import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare } from "../options/gexRobinhood.ts";
+import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare, rhQuoteBatches } from "../options/gexRobinhood.ts";
 import { etDay, validRhDate, validRhSymbol, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
 
 const { values } = parseArgs({ options: {
   status: { type: "boolean" }, build: { type: "string" }, raw: { type: "string" }, date: { type: "string" }, expiries: { type: "string" },
   monthly: { type: "string" }, window: { type: "string" }, in: { type: "string", default: "data/in" }, plan: { type: "string" },
   chain: { type: "string" }, spot: { type: "string" }, refresh: { type: "boolean" }, source: { type: "string" }, delay: { type: "string", default: "200" },
-  show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: "data/out/gex-rh-latest.json" },
+  batches: { type: "string" }, show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: "data/out/gex-rh-latest.json" },
 } });
 const inDir = values.in!, cfg = rhGexConfig(), now = new Date();
-const symArg = (values.build ?? values.plan)?.toUpperCase();
+const symArg = (values.build ?? values.plan ?? values.batches)?.toUpperCase();
 if (symArg !== undefined && !validRhSymbol(symArg)) { console.error(`[gex-rh] 标的代码不合法：${JSON.stringify(symArg)}（需以字母开头，最多 10 位 A-Z0-9.）`); process.exit(2); }
 if (values.date !== undefined && !validRhDate(values.date)) { console.error(`[gex-rh] --date 需为真实日期 YYYY-MM-DD：${JSON.stringify(values.date)}`); process.exit(2); }
 const windowPct = values.window ? Number(values.window) : symArg ? rhWindowFor(cfg, symArg) : cfg.windowPct;
@@ -52,6 +57,18 @@ if (values.build) {
   process.exit(0);
 }
 
+if (values.batches) {
+  if (!values.raw) { console.error("[gex-rh] --batches 需要 --raw <dir>（含 equity / chain / instrument 页）"); process.exit(2); }
+  const { pages, bad } = readRawPages(values.raw);
+  if (bad.length) console.error(`[gex-rh] 无法解析（已跳过）: ${bad.join(", ")}`);
+  try {
+    const b = rhQuoteBatches(symArg!, pages, etDay(now), windowPct, QUOTE_BATCH);
+    for (const ids of b.batches) console.log(JSON.stringify(ids));
+    console.error(`[gex-rh] ${b.symbol} batches ${b.batches.length} · ids ${b.count} · 行权价 ${b.minK ?? "—"}–${b.maxK ?? "—"}（窗口 ${b.lo.toFixed(2)}–${b.hi.toFixed(2)}，spot ${b.spot} ±${windowPct}）· 到期 ${b.plan.expiries.join(",")} · 边缘 ${b.gaps.length ? `⚠️ 未到达：${b.gaps.join("；")} → 先补翻 instrument 页` : "✅ 每个到期×call/put 都到达两侧"}`);
+    process.exit(b.gaps.length ? 3 : 0);
+  } catch (e) { console.error(`[gex-rh] ${symArg}: ${(e as Error).message}`); process.exit(1); }
+}
+
 if (values.plan) {
   if (!values.chain) { console.error("[gex-rh] --plan 需要 --chain <get_option_chains 输出文件>"); process.exit(2); }
   const sym = values.plan.toUpperCase(), today = etDay(now);
@@ -71,6 +88,7 @@ if (values.refresh) {
   const src = values.source ?? process.env.ALPHA_CHAIN_SOURCE;
   if (!src) {
     console.error(`[gex-rh] --refresh 需要只读 Robinhood 数据源。Node 无法直接调用 MCP：用 --source <module> 或 ALPHA_CHAIN_SOURCE 指定导出 createChainSource() 的模块，或由 routine 按 docs/ROUTINE_GEX_RH.md 抓取后 --build。`);
+    console.error(`[gex-rh] ⚠️ --source 会加载并执行任意代码；本 CLI 只调用 4 个只读方法（equityQuotes/optionChain/optionInstruments/optionQuotes），但无法约束该模块内部行为——只能使用可信、只暴露这 4 个读取方法的模块。`);
     console.error(`[gex-rh] symbols: ${cfg.symbols.join(",")} · window ±${windowPct}`);
     process.exit(2);
   }

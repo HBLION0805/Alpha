@@ -8,8 +8,9 @@ import { expirationsFromChain, spotsFromEquityQuotes, type ChainSource } from ".
 import { QUOTE_BATCH, chunk, instrumentPage, type OptionInstrument } from "./chainWindow.ts";
 import {
   RH_GEX_MAX_AGE_H, RH_GEX_WINDOW_PCT, assembleRhSnapshot, loadRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, rhGexSets,
-  snapshotFreshness, type RhCompareInput, type RhSnapshot,
+  renderGexCompare, snapshotFreshness, type RhCompareInput, type RhSnapshot,
 } from "./gexRobinhood.ts";
+import type { GexOut } from "./gex.ts";
 
 const NY = "America/New_York";
 export const etDay = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA", { timeZone: NY });
@@ -81,12 +82,21 @@ export function loadRhForSymbols(inDir: string, syms: string[], now: Date | numb
       const fetchedAt = (l.snap as { fetchedAt?: string }).fetchedAt, fr = snapshotFreshness(fetchedAt, now, maxAgeH);
       if (fr.status !== "ok") return { symbol, status: fr.status, fetchedAt, path: l.path, ageH: fr.ageH };
       try {
-        return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, sets: rhGexSets(parseRhSnapshot(l.snap, now), now) };
+        const p = parseRhSnapshot(l.snap, now);
+        return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, coverage: p.coverage, sets: rhGexSets(p, now) };
       } catch (e) {
         return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, sets: [{ label: "合计", expiries: [], result: { symbol, ok: false, error: (e as Error).message } }] };
       }
     } catch { return { symbol, status: "missing", ageH: null }; }
   });
+}
+
+/** brief §5.1b: CBOE results (empty = offline) filtered to cfg.symbols + newest snapshots. Never throws — any error becomes one line. */
+export function rhCompareSection(inDir: string, cfg: RhGexConfig, gex: GexOut[], now: Date | number): string[] {
+  try {
+    const cboe: GexOut[] = gex.length ? gex.filter((g) => cfg.symbols.includes(g.symbol)) : cfg.symbols.map((symbol) => ({ symbol, ok: false, error: "离线" }));
+    return renderGexCompare(cboe, loadRhForSymbols(inDir, cfg.symbols, now, cfg.maxAgeH), cfg.maxAgeH);
+  } catch (e) { return [`- Robinhood GEX 对照不可用：${(e as Error).message}`, ""]; }
 }
 
 export interface RhRefreshOpts { today: string; now?: () => Date; windowPct?: number; delayMs?: number; maxPages?: number; pause?: (ms: number) => Promise<void>; clock?: () => number }

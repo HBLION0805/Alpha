@@ -103,7 +103,7 @@ test("RH GEX: renderGexCompare — missing/stale rows carry no numbers; disagree
   assert.match(row("X", "CBOE"), /45 天内全部/);
   assert.match(md, /⚠️ 两源不一致：净 GEX 符号/);
   assert.deepEqual(rhGexSets(p).map((x) => x.label), ["最近到期 / 最近两个到期 / 合计"], "identical sets deduped, labels kept");
-  assert.match(md, /剔除：无报价 0，gamma 缺失 0，OI 缺失 0，OI=0 0（不参与计算）/);
+  assert.match(md, /剔除：无报价 0，gamma 缺失 0，OI 缺失 0，OI=0 0，已过期 0，非计划到期 0（不参与计算）；覆盖率 未知/);
   assert.match(md, /data\/in\/rh-gex\/2026-10-15\/X\.json，行权价窗口 ±10%，gamma 单位为每 \$1\/股/);
   const same = renderGexCompare([cb("X", 5e8, { flip: null })], [{ symbol: "X", status: "ok", fetchedAt: p.fetchedAt, sets: rhGexSets(p) }]).join("\n");
   assert.match(same, /两源方向一致（净 GEX 同号）/);

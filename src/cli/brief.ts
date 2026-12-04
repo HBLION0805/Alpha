@@ -5,8 +5,7 @@
  */
 import { newRiskOpened } from "../options/riskCap.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
-import { renderGexCompare } from "../options/gexRobinhood.ts";
-import { loadRhForSymbols, rhGexConfig } from "../options/gexRhStore.ts";
+import { rhCompareSection, rhGexConfig } from "../options/gexRhStore.ts";
 import { planId } from "../options/planlink.ts";
 import { defaultCapital } from "../config.ts";
 import { withOpex } from "../macro/opex.ts";
@@ -194,13 +193,7 @@ const gexCfg = existsSync("config/gex.json") ? JSON.parse(readFileSync("config/g
 const gexSyms: string[] = (process.env.ALPHA_GEX_SYMBOLS?.split(",").map((x) => x.trim()).filter(Boolean)) ?? gexCfg.symbols;
 const gex = values.offline || values["no-gex"] ? [] : await Promise.all(gexSyms.map((s) => fetchGex(s, gexCfg.days ?? 45)));
 // §5.1b Robinhood snapshot side by side (data/in/rh-gex, never fetched here); missing/stale/broken never fails the brief
-const rhCfg = rhGexConfig();
-const rhCmp = (): string[] => {
-  try {
-    const cboe: GexOut[] = gex.length ? gex.filter((g) => rhCfg.symbols.includes(g.symbol)) : rhCfg.symbols.map((symbol) => ({ symbol, ok: false, error: "离线" }));
-    return renderGexCompare(cboe, loadRhForSymbols("data/in", rhCfg.symbols, now, rhCfg.maxAgeH), rhCfg.maxAgeH);
-  } catch (e) { return [`- Robinhood GEX 对照不可用：${(e as Error).message}`, ""]; }
-};
+const rhCmp = (): string[] => { try { return rhCompareSection("data/in", rhGexConfig(), gex, now); } catch (e) { return [`- Robinhood GEX 对照不可用：${(e as Error).message}`, ""]; } };
 const gexLines = values["no-gex"] ? undefined : [...(gex.length ? renderGex(gex) : []), ...rhCmp()];
 const gateItem = gate.card ? { ticker: gate.card.ticker, side: gate.card.side, structure: gate.card.structure, trigger: gate.card.trigger, entryZone: gate.card.entryZone, stop: gate.card.stop, invalidation: "§2.0 纸面交易闸门卡", size: `$${gate.card.riskUsd}`, confirm: { score: 0, of: 4, factors: [] }, qualifies: true, why: "paper gate" } : null;
 const planOut = [...plan.qualified, ...(gateItem && !plan.qualified.some((c) => c.ticker === gateItem.ticker && c.side === gateItem.side) ? [gateItem] : [])];
