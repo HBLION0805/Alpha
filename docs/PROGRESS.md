@@ -354,3 +354,6 @@ Saved verbatim: `knowledge/mentor/reviews/winrate-drop-review.md` and `defensive
 - Trade plan stays ETF-default (SPY/QQQ/IWM/TLT) with a visible policy line (个股只在导师/事件跟踪/明确论点时单独开卡); NO_TRADE and qualification unchanged. card.ts example `--sym SPY`; brief GEX fallback SPY/QQQ/IWM/SMH (config/gex.json untouched).
 - Tests: test/universe.test.ts.
 - Next: if the 35 names change, update the knowledge list, `FIXED_UNIVERSE` and local data/in/watchlist.json together; do not restore RH 自选 sync.
+
+## 2026-12-04 — option UA alerts (volume)
+- `npm run volume`: the per-contract "volume > OI ≥ 5x" alarms are replaced by unusual-activity alerts, one per underlying: size floors, OI floor for the ratio, 0DTE gate, strike-window + same-expiry call/put one-sidedness, churn-pair drop. No trade-side/sweep data exists in the Robinhood quotes (数据缺失, stated in every alert). Thresholds `config/unusual-activity.json`; docs/UNUSUAL_ACTIVITY.md; backtest `node scripts/uaBacktest.ts`; tests test/unusual.test.ts.

@@ -26,7 +26,7 @@ test("option anomalies, P/C ratio, strong ≥5x", () => {
 test("report: every flagged line carries the tag; strong anomalies → alerts at 60", () => {
   const r = buildVolumeReport({ now: new Date("2026-10-14T20:30:00Z"), bars: { SMH: bars(25, 3.5e6, 103), TLT: bars(25, 1e6, 100) }, chains: [parseChain(JSON.parse(readFileSync(new URL("./fixtures/spy-chain-robinhood-2026-10-14.json", import.meta.url), "utf8")))] });
   for (const l of r.md.split("\n").filter((x) => /^- /.test(x))) assert.ok(l.includes(TAG), l);
-  assert.match(r.md, /Put\/Call 成交量比/); assert.match(r.md, /方向（买\/卖）无法推断|无成交量 > OI/);
+  assert.match(r.md, /Put\/Call 成交量比/); assert.match(r.md, /UA 过滤|无成交量 > OI/); assert.match(r.md, /买\/卖方向与扫单（sweep）数据缺失/);
   assert.ok(r.strong.some((s) => /SMH/.test(s.title)));
   const items = volumeAlarmItems(r.strong, new Date()).map((x, i) => ({ ...x, id: i + 1 }));
   const a = premarketAlarmAlerts(items, { priorAlertScore: () => null }, 60);

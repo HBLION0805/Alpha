@@ -1,0 +1,71 @@
+{
+ "note": "One raw Robinhood get_option_quotes result (USO, 2026-12-04) plus the key census over all 1584 saved quotes in data/in/rh-chain/*.json on 2026-12-04: no trade-side / sweep / last-trade field exists.",
+ "quotesChecked": 1584,
+ "quoteKeys": [
+  "adjusted_mark_price",
+  "ask_price",
+  "ask_size",
+  "bid_price",
+  "bid_size",
+  "break_even_price",
+  "chance_of_profit_long",
+  "chance_of_profit_short",
+  "delta",
+  "gamma",
+  "high_fill_rate_buy_price",
+  "high_fill_rate_sell_price",
+  "implied_volatility",
+  "instrument_id",
+  "low_fill_rate_buy_price",
+  "low_fill_rate_sell_price",
+  "mark_price",
+  "open_interest",
+  "previous_close_date",
+  "previous_close_price",
+  "rho",
+  "theta",
+  "updated_at",
+  "vega",
+  "volume"
+ ],
+ "topKeys": [
+  "close"
+ ],
+ "sample": {
+  "quote": {
+   "instrument_id": "2712e380-c373-400d-8b21-339875b6bca7",
+   "ask_price": "2.820000",
+   "ask_size": 45,
+   "bid_price": "2.000000",
+   "bid_size": 122,
+   "break_even_price": "138.410000",
+   "adjusted_mark_price": "2.410000",
+   "mark_price": "2.410000",
+   "high_fill_rate_buy_price": "2.615000",
+   "low_fill_rate_buy_price": "2.211000",
+   "high_fill_rate_sell_price": "2.204000",
+   "low_fill_rate_sell_price": "2.608000",
+   "previous_close_price": "4.530000",
+   "previous_close_date": "2026-12-03",
+   "implied_volatility": null,
+   "delta": null,
+   "gamma": null,
+   "rho": null,
+   "theta": null,
+   "vega": null,
+   "open_interest": 275,
+   "volume": 87,
+   "chance_of_profit_long": null,
+   "chance_of_profit_short": null,
+   "updated_at": "2026-12-04T20:47:44.241633027Z"
+  },
+  "close": {
+   "instrument_id": "2712e380-c373-400d-8b21-339875b6bca7",
+   "symbol": "USO",
+   "date": "2026-12-03",
+   "price": "4.53",
+   "interpolated": false,
+   "source": "ddb-market-snapshot"
+  }
+ }
+}

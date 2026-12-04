@@ -52,13 +52,13 @@ test("volume report: no expired contracts, 过时 + asOf on every chain line, st
   assert.match(r.md, /### AVGO（链时间 2026-10-22T19:55:00Z · 过时（asOf 2026-10-22，6 个交易日前））/);
   assert.match(r.md, /- AVGO 认购量 .*Put\/Call.*过时（asOf 2026-10-22/);
   assert.match(r.md, /已剔除 2 个已到期（早于 2026-10-30）的合约/);
-  const anomaly = r.md.split("\n").find((l) => /AVGO 2026-11-20/.test(l))!;
-  assert.match(anomaly, /^- 🚨 AVGO 2026-11-20.*过时/, "brief copies '- 🚨' lines, so the label travels with it");
+  const anomaly = r.md.split("\n").find((l) => /11-20 400C/.test(l))!;
+  assert.match(anomaly, /^- 🚨 \*\*AVGO\*\* UA.*11-20 400C.*过时/, "brief copies '- 🚨' lines, so the label travels with it");
   assert.equal(r.strong.length, 0);
   assert.deepEqual(r.chains, [{ symbol: "AVGO", asOf: avgo.asOf, asOfDate: "2026-10-22", today: "2026-10-30", tradingDaysOld: 6, stale: true, droppedExpired: 2 }]);
   const fresh = buildVolumeReport({ now: NOW, bars: {}, chains: [{ ...avgo, asOf: "2026-10-29T20:00:00Z" }] });
   assert.doesNotMatch(fresh.md, /过时|2026-10-23/);
-  assert.deepEqual(fresh.strong.map((s) => s.title), ["AVGO 2026-11-20 400C 量/OI 6x"]);
+  assert.deepEqual(fresh.strong.map((s) => s.title), ["AVGO 异常期权活动 UA（认购主导）"]);
 });
 
 test("refresh list: symbols without Robinhood options (GLDM) excluded; custom exclusion list", () => {

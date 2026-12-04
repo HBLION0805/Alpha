@@ -1,0 +1,18 @@
+{
+  "note": "Thresholds for the option unusual-activity (UA) alerts (src/options/unusual.ts, docs/UNUSUAL_ACTIVITY.md). Missing fields use the defaults; edit freely. Premium = volume x mark x 100 in USD. The saved Robinhood quotes carry no trade side / sweep data, so direction is call-vs-put premium dominance only.",
+  "minVolume": 1000,
+  "minPremium": 100000,
+  "minOi": 10,
+  "ratioOiFloor": 100,
+  "minRatio": 5,
+  "localWindowPct": 0.015,
+  "minLocalShare": 0.7,
+  "minExpiryShare": 0.65,
+  "churnOppVolRatio": 0.5,
+  "sameDay": "exclude",
+  "sameDayExtremeVolume": 20000,
+  "sameDayExtremePremium": 5000000,
+  "sameDayMinShare": 0.85,
+  "groupMinPremium": 100000,
+  "topStrikes": 3
+}
