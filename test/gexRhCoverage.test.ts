@@ -118,3 +118,24 @@ test("path safety: bad symbol / bad date rejected by writeRhSnapshot and CLI --b
   const ok = run("--build", "X", "--date", "2026-12-04"); assert.equal(ok.status, 0, ok.stderr);
   assert.match(ok.stdout, /\[gex-rh\] X (覆盖：✅ 完整 \(\d+\/\d+, \d+%\)|⚠️ 覆盖不全：.+)/); // CLI uses the real clock for the plan
 });
+
+test("coverage: exact ±10% edge strikes at spot 100 (90 and 110) are covered despite 100×1.1 float error", () => {
+  // 100*(1+0.1) === 110.00000000000001; without slack, a listed 110 was flagged as 未覆盖到上沿
+  const w = 0.1, exps = ["2026-12-04"], strikes = [90, 100, 110];
+  const inst = listing(exps, strikes);
+  const pgs = [equity(), chain(exps), { data: { instruments: inst, next: null } }, quotes(inst)];
+  const c = build(pgs, { windowPct: w }).coverage;
+  assert.deepEqual(c.reasons, [], c.reasons.join("|"));
+  assert.equal(c.complete, true);
+});
+
+test("coverage: a real miss at spot 100 ±10% (max strike 109) is still flagged as 未覆盖到上沿", () => {
+  const w = 0.1, exps = ["2026-12-04"], strikes = [90, 100, 109];
+  const inst = listing(exps, strikes);
+  const pgs = [equity(), chain(exps), { data: { instruments: inst, next: null } }, quotes(inst)];
+  const c = build(pgs, { windowPct: w }).coverage;
+  assert.equal(c.complete, false);
+  assert.ok(c.reasons.includes("2026-12-04 call 行权价未覆盖到上沿 110"), c.reasons.join("|"));
+  assert.ok(c.reasons.includes("2026-12-04 put 行权价未覆盖到上沿 110"), c.reasons.join("|"));
+  assert.equal(c.reasons.some((r) => r.includes("未覆盖到下沿")), false, "lower edge 90 is listed");
+});
