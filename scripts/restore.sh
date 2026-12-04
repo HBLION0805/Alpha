@@ -12,12 +12,13 @@
 #      ALPHA_CRONTAB crontab to run (default: scripts/alpha.crontab next to this script).
 # "Is a scheduler running?" = is data/run/scheduler.lock held (the daemon holds it for its whole life). The heartbeat in
 # data/run/scheduler.json only serves to spot a FROZEN daemon. A pid is only ever killed after /proc/<pid>/cmdline shows
-# it is scheduler.ts. Never touches data/journal/paper.json or any other journal file. Never uses pkill.
+# it is scheduler.ts and --dir is this ALPHA_DIR (so a recycled pid or another checkout's daemon is never killed). Never touches data/journal/paper.json or any other journal file. Never uses pkill.
 set -uo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 ALPHA_DIR="${ALPHA_DIR:-$here}"
 crontab="${ALPHA_CRONTAB:-$here/scripts/alpha.crontab}"
 cd "$ALPHA_DIR" || { echo "restore: ALPHA_DIR $ALPHA_DIR not found" >&2; exit 2; }
+ALPHA_DIR="$(pwd)"
 mode="${1:-full}"
 say() { echo "[restore $(date '+%F %T %Z')] $*"; }
 mkdir -p data/run data/logs
@@ -45,7 +46,12 @@ state_info() { # prints "<pid> <heartbeat age in s>" from the state file, or not
     const age = Math.round((Date.now() - Date.parse(s.beat)) / 1000);
     console.log(s.pid, Number.isFinite(age) ? Math.max(0, age) : 0);' "$state" 2>/dev/null
 }
-is_sched() { [ -r "/proc/$1/cmdline" ] && tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null | grep -q 'scheduler\.ts'; }
+is_sched() { # this checkout's scheduler only: cmdline has scheduler.ts and --dir $ALPHA_DIR (resolved above)
+  local cmd; [ -r "/proc/$1/cmdline" ] || return 1
+  cmd=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null)
+  printf '%s' "$cmd" | grep -q 'scheduler\.ts' || return 1
+  printf '%s\n' "$cmd" | grep -Eq -- "--dir(=| )$(printf '%s' "$ALPHA_DIR" | sed 's/[][().^$*+?{|\\]/\\&/g')( |$)"
+}
 gone() { ! kill -0 "$1" 2>/dev/null || ! is_sched "$1"; }
 wait_gone() { local i; for ((i = 0; i < $2 * 2; i++)); do gone "$1" && return 0; sleep 0.5; done; gone "$1"; }
 kill_verified() { # SIGTERM, then SIGKILL, a pid only after checking it is a scheduler; 0 = gone, 1 = still alive, 2 = not a scheduler
@@ -116,7 +122,9 @@ if [ $full -eq 1 ]; then
     say "npm ci"; npm ci --no-audit --no-fund >/dev/null 2>&1 || { say "npm ci FAILED"; exit 1; }
     echo "$want" >node_modules/.restore-lock-sha
   else say "node_modules ok"; fi
-  mkdir -p data/out data/logs data/run data/journal data/journal-backups
+  . "$here/scripts/ensure-out-dir.sh"
+  ensure_out_dir "$here" || say "legacy out-dir copy FAILED" # mkdir dest only after success / dest exists / ALPHA_OUT_DIR is set
+  mkdir -p data/logs data/run data/journal data/journal-backups
   say "bars rebuild (skips fresh files; reports symbols that fail)"
   for t in 1 2; do npm run -s bars -- --rebuild 2>&1 | grep -E '^\[bars\]' ; done
 fi

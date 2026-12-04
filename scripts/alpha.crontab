@@ -4,7 +4,7 @@
 CRON_TZ=America/New_York
 
 # m  h     dom mon dow  command
-# 07:30 daily brief (premarket archive data/out/briefs/…_premarket.md + volume), then news/alert poll every 30 min 08:00–18:30
+# 07:30 daily brief (premarket archive data/reports/briefs/…_premarket.md + volume), then news/alert poll every 30 min 08:00–18:30
 30 7     * * 1-5  bash ${ALPHA_SRC:-.}/scripts/job.sh run-0730
 0  8-18  * * 1-5  bash ${ALPHA_SRC:-.}/scripts/job.sh poll
 30 8-15  * * 1-5  bash ${ALPHA_SRC:-.}/scripts/job.sh poll

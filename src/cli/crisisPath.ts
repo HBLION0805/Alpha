@@ -4,14 +4,15 @@
  *   --dry      print the report, do not update data/crisis-path-state.json
  * Read-only data: FRED fredgraph CSV + Yahoo daily bars (front-month WTI via src/macro/wtiFront.ts). Display only:
  * no trades, no alerts, not part of the daily brief. Fetch failures → 无数据 (state untouched).
- * Output: data/out/crisis-path-latest.md / .json and a dated copy data/out/crisis-path-YYYY-MM-DD.md.
+ * Output: <outDir()>/crisis-path-latest.md / .json and a dated copy <outDir()>/crisis-path-YYYY-MM-DD.md (default data/reports).
  */
 import { parseArgs } from "node:util";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { fetchDaily, type Obs } from "../macro/fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { wtiFront, frontContinuous } from "../macro/wtiFront.ts";
 import { loadSignals, loadState, evaluateAll, updateState, renderCrisis, scorePaths, isDue } from "../macro/crisisPath.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({ options: { "if-due": { type: "boolean" }, dry: { type: "boolean" }, state: { type: "string", default: "data/crisis-path-state.json" } } });
 const now = new Date(), today = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
@@ -32,8 +33,7 @@ await Promise.all([
 const evals = evaluateAll(f, data, today);
 const { state, newlyTriggered, transitions } = updateState(prev, evals, today);
 const md = renderCrisis(f, evals, state, now, today, newlyTriggered) + (Object.keys(failed).length ? `\n\n_抓取失败（按无数据处理）：${Object.entries(failed).map(([k, v]) => `${k}: ${v}`).join("；")}_` : "");
-mkdirSync("data/out", { recursive: true });
-writeFileSync("data/out/crisis-path-latest.md", md + "\n"); writeFileSync(`data/out/crisis-path-${today}.md`, md + "\n");
-writeFileSync("data/out/crisis-path-latest.json", JSON.stringify({ generatedAt: now.toISOString(), date: today, evals, ...scorePaths(f, evals, state), transitions, newlyTriggered, failed }, null, 2) + "\n");
+writeAtomic(outPath("crisis-path-latest.md"), md + "\n"); writeAtomic(outPath(`crisis-path-${today}.md`), md + "\n");
+writeAtomic(outPath("crisis-path-latest.json"), JSON.stringify({ generatedAt: now.toISOString(), date: today, evals, ...scorePaths(f, evals, state), transitions, newlyTriggered, failed }, null, 2) + "\n");
 if (!values.dry) writeFileSync(values.state!, JSON.stringify(state, null, 2) + "\n");
 process.stdout.write(md + `\n\n[crisis-path] ${today} · ${evals.filter((e) => e.status === "nodata").length} 无数据 · state ${values.dry ? "not written (--dry)" : values.state}\n`);

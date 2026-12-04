@@ -9,7 +9,7 @@ routine agent saves the raw pages and `scripts/run.sh` (`npm run chains -- --bui
 - **Do NOT overwrite `data/in/watchlist.json`** from Robinhood `get_watchlists` / personal 自选. If it drifts, restore it from the knowledge list.
 - **Freshness (QA C7):** on load, contracts expiring before today (ET) are always dropped. A chain more than 1 NYSE trading day old is
   labelled **过时（asOf …）** in the volume report, the brief and the options dashboard, and carries `freshness.stale: true` in
-  `data/out/volume-latest.json` / `options-*-latest.json`. A stale chain raises no volume alarms.
+  `data/reports/volume-latest.json` / `options-*-latest.json`. A stale chain raises no volume alarms.
 - `npm run chains` prints the status per symbol (✅ / ⚠️ 过时 / ❔ 缺失).
 
 ## Routine prompt text (add to the daily premarket routine, before `scripts/run.sh`)

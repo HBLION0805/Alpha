@@ -11,7 +11,7 @@
 | `apt-get install cron` | 失败：`Permission denied … dpkg lock`（uid 1000，非 root，无 sudo）。把 cron 解压到用户目录强行跑也没有意义：它同样不会在 reset 后自启 |
 | systemd 用户定时器 | 不可用：没有 systemd，`systemctl --user` 连不上 bus（`/run/user` 不存在） |
 | 用户级常驻进程 | 可以（`setsid nohup …`）。reset 会杀掉它，**reset 之后没有任何东西会自动把它拉起来** |
-| reset 保留什么 | `/workspace`，但名为 `out`、`dist`、`build`、`coverage`、`target` 或点开头的缓存目录会丢；`node_modules` 也丢。所以 **`data/out/`（含 `briefs/`、各模式简报）和 `node_modules/` 每次 reset 都会没**；`data/journal/`（paper.json、alerts.jsonl、flash/）和 `data/in/`、`data/logs/` 保留 |
+| reset 保留什么 | `/workspace`，但名为 `out`、`dist`、`build`、`coverage`、`target` 或点开头的缓存目录会丢；`node_modules` 也丢。所以旧的输出目录 **`data/out/`（含 `briefs/`、各模式简报）和 `node_modules/` 每次 reset 都会没**（2026-10-30 起一直如此）。现在可再生输出默认写到 **`data/reports/`**（`ALPHA_OUT_DIR`，默认值；不是保留名，reset 保留）；`data/journal/`（paper.json、alerts.jsonl、flash/）和 `data/in/`、`data/logs/` 也保留 |
 
 结论：box 上能跑一个常驻调度程序，但**不能自己在 reset 后重启**。所以分两层：
 1. **调度程序**（本仓库，`scripts/scheduler.ts`）：按 ET 墙钟触发任务。
@@ -34,15 +34,15 @@
 
 | 任务 | 时间 | 命令（由 `job.sh` 调） | 输出 | 闸门 |
 |---|---|---|---|---|
-| `run-0730` | 07:30 | `scripts/run.sh` | 盘前简报 `data/out/brief-latest.md` + 归档 `data/out/briefs/YYYY-MM-DD_HHMM_premarket.md`、成交量 | 交易日 |
+| `run-0730` | 07:30 | `scripts/run.sh` | 盘前简报 `data/reports/brief-latest.md` + 归档 `data/reports/briefs/YYYY-MM-DD_HHMM_premarket.md`、成交量 | 交易日 |
 | `poll` | 08:00–18:30 每 30 分钟（07:30 那一次是 `run-0730`，16:30 那一次是 `close`） | `scripts/run.sh` | 新闻抓取 → 新警报追加 `data/journal/alerts.jsonl` → `alerts-latest.md`、`digest-latest.md` | 交易日 |
-| `premarket` | 08:25 | `node src/cli/alpha.ts --mode premarket` | `data/out/<日期>/premarket.md` + `premarket.json` | 交易日 |
-| `flash-0830` / `flash-0900` | 08:30 / 09:00 | `node src/cli/flash.ts --slot 0830\|0900` | `data/journal/flash/flash-<slot>-<日期>.json`（+ `data/out/` 副本） | 交易日**且**当天 08:30 ET 有数据发布（`calendar/releases-<年>.json` + BLS ECI）；没有发布就跳过（QA C2 = N/A）；日历文件不存在或不是合法 JSON 时照跑（原因里写 `unreadable`），不因为不确定而跳过 |
+| `premarket` | 08:25 | `node src/cli/alpha.ts --mode premarket` | `data/reports/<日期>/premarket.md` + `premarket.json` | 交易日 |
+| `flash-0830` / `flash-0900` | 08:30 / 09:00 | `node src/cli/flash.ts --slot 0830\|0900` | `data/journal/flash/flash-<slot>-<日期>.json`（+ `data/reports/` 副本） | 交易日**且**当天 08:30 ET 有数据发布（`calendar/releases-<年>.json` + BLS ECI）；没有发布就跳过（QA C2 = N/A）；日历文件不存在或不是合法 JSON 时照跑（原因里写 `unreadable`），不因为不确定而跳过 |
 | `bars` | 17:10 | `node src/cli/bars.ts --rebuild` | `data/in/<SYM>-bars.json`（日线缓存，只写已收盘日） | 交易日 |
-| `intraday-1030` | 10:30 | `… --mode intraday --slot 1030` | `data/out/<日期>/intraday-1030.md` | 交易日 |
-| `intraday-1530` | 15:30 | `… --mode intraday --slot 1530` | `data/out/<日期>/intraday-1530.md` | 交易日，且不是提前收盘日 |
+| `intraday-1030` | 10:30 | `… --mode intraday --slot 1030` | `data/reports/<日期>/intraday-1030.md` | 交易日 |
+| `intraday-1530` | 15:30 | `… --mode intraday --slot 1530` | `data/reports/<日期>/intraday-1530.md` | 交易日，且不是提前收盘日 |
 | `close` | 16:30 | `scripts/run.sh` | 收盘简报归档 `…_close.md`、影子轨道、`paper mark/expire`、`review` | 交易日 |
-| `overnight` | 周日–周四 20:00 | `… --mode overnight` | `data/out/<日期>/overnight.md` | 次日是交易日 |
+| `overnight` | 周日–周四 20:00 | `… --mode overnight` | `data/reports/<日期>/overnight.md` | 次日是交易日 |
 
 说明：
 - 仓库里原来就有的「收盘」是 `scripts/run.sh`（16:00–18:59 存 `…_close.md`，15:45–16:59 做纸面账 mark/expire、review）；没有单独的 close 模式。
@@ -60,7 +60,7 @@
 - **restore 锁**：`restore.sh` 全程持有 `data/run/restore.lock`（最多等 120 秒，拿不到就报 `another restore is running` 退出 1），所以两个看门狗同时触发也只有一个在动手。调度程序启动时这个 fd 被关掉，守护进程不会持有它。
 - **「在不在跑」看锁**：`restore.sh` 判断调度程序是否在跑，只看 `scheduler.lock` 是否被持有，不看心跳。`data/run/scheduler.json` 里的心跳只用来识别**冻住**的进程。
 - **冻住的守护进程**：`--ensure` 发现锁被持有、但心跳超过 **300 秒**没更新，就停掉那个 pid 并重新启动；心跳 90–300 秒之间只记一句并等待；锁被持有但还没有状态文件或状态里的 pid 已不在时也只等待，**绝不在锁被持有时再起第二个**。
-- **核实后才杀**：任何 pid 只有在 `/proc/<pid>/cmdline` 里含 `scheduler.ts` 时才会被杀（先 SIGTERM，10 秒后仍在才 SIGKILL）；pid 被别的进程复用时只报 `is not a scheduler (recycled?) - not killed`。只有进程真的消失、锁也释放后才报 `stopped`。
+- **核实后才杀**：任何 pid 只有在 `/proc/<pid>/cmdline` 里同时含 `scheduler.ts` 和 `--dir <本 ALPHA_DIR>` 时才会被杀（先 SIGTERM，10 秒后仍在才 SIGKILL）；pid 被别的进程复用时只报 `is not a scheduler (recycled?) - not killed`。只有进程真的消失、锁也释放后才报 `stopped`。
 - `--stop`：按上面的方式停掉调度程序。`--restart`：只做 stop + start（不跑 `npm ci`、不重建日线），然后打印下次触发时间。
 - `ALPHA_CRONTAB=<路径>`：让 `restore.sh` 用另一份 crontab 启动调度程序（默认是脚本旁边的 `scripts/alpha.crontab`）。
 
@@ -111,7 +111,9 @@ reset 期间（调度程序不在）错过、而且看门狗拉起时已经超�
 
 ## 9. reset 之后怎么恢复
 
-reset 会让：调度程序进程消失、`node_modules/` 和 `data/out/` 消失（当天已生成的简报和 `briefs/` 归档也一起没，需要重新生成；`data/journal/` 里的 alerts.jsonl、flash、paper.json 不受影响）。
+reset 会让：调度程序进程消失、`node_modules/` 消失。可再生输出现在在 `data/reports/`（`ALPHA_OUT_DIR`，默认），**reset 后保留**（简报、`briefs/` 归档、`alerts-latest.md`、`options-*-latest.*` 等都还在）；`data/journal/` 里的 alerts.jsonl、flash、paper.json 也不受影响。旧的 `data/out/` 照旧会被 reset 清掉，但已经没有任何程序写它。
+
+**一次性复制旧输出：** `scripts/run.sh`、`scripts/job.sh`、`scripts/restore.sh`（完整模式）建目录之前都会跑 `scripts/migrate-out-dir.ts`（`migrateLegacyOutDir()`，`src/storage/paths.ts`）：只有在 **没设 `ALPHA_OUT_DIR`**、`data/out/` 是目录、而 `data/reports/` **还不存在**时，才把 `data/out/` 整个复制（不是移动，保留时间戳）到 `data/reports/`，日志里出现 `[out-dir] copied …`。`data/out/` 原样留着；`data/reports/` 一旦存在（哪怕是空的）就再也不复制、不覆盖。设了 `ALPHA_OUT_DIR` 时完全不碰 `data/out/`。 复制失败时脚本**不会** `mkdir` 默认的 `data/reports/`（避免留下空目录让以后的复制永远不再发生）；CLI 写入走 `writeAtomic`，也会先跑一次同样的复制。
 
 恢复（一条命令，幂等，可以随时重复执行）：
 
@@ -134,14 +136,16 @@ box 上没有任何能在 reset 后自动重启的机制，所以要靠 DK 那�
 
 | 项 | 谁产生 | 什么时候第一次满足 |
 |---|---|---|
-| C1 简报 | `run-0730`、`close` → `data/out/briefs/` | 窗口 07:00–09:29 / 16:00–18:59 才归档；reset 会清掉 `data/out/briefs/` |
+| C1 简报 | `run-0730`、`close` → `data/reports/briefs/` | 窗口 07:00–09:29 / 16:00–18:59 才归档（ET，不变）；`data/reports/` reset 后保留 |
 | C2 flash | `flash-0830/0900` → `data/journal/flash/` | 只在有 08:30 数据的交易日要求 |
 | C3 alerts.jsonl | `poll`/`run-0730`/`close` 经 `run.sh` 追加 | 每个交易日有新警报即增长 |
 | C4 bars | `restore.sh` 的 `bars --rebuild` + 每个交易日 17:10 的 `bars` 任务 | 恢复时即满足（截至 12-03）；之后每天 17:10 刷新到当天 |
 
 C4 的日线缓存每个交易日都会过期一天，所以调度程序每个交易日 17:10 跑一次 `bars` 任务（`node src/cli/bars.ts --rebuild`，已新鲜的文件会跳过；有标的失败就重试一次，失败的标的会在日志里列出）。
 
-**已知风险（需要决定，不在本 PR 里改）：** `data/out/` 每次 reset 都会被清，QA C1 要看的 `data/out/briefs/` 归档也随之消失。要让证据跨 reset 保留，需要把归档（或整个输出目录）改到一个不会被清的名字，比如 `ALPHA_OUT_DIR=data/reports`；这会同时改 QA C1 的路径，所以交给 DK/HBL 决定。
+**输出目录（2026-12-04 已决定）：** 旧的 `data/out/` 每次 reset 都会被清，QA C1 要看的 `briefs/` 归档也随之消失。现在可再生输出默认写到 `data/reports/`（`ALPHA_OUT_DIR` 可覆盖），reset 保留；QA C1 的路径改为 **`data/reports/briefs/`**（仍由 `run-0730` / `close` 在同样的 ET 窗口里产生）。C2 仍是 `data/journal/flash/`，C3 仍是 `data/journal/alerts.jsonl`。`alerts-latest.md`、`options-*-latest.*` 等可再生快照现在在 `data/reports/` 下。遗留的 `data/out/` 会被一次性复制到 `data/reports/`（规则见 §9）。
+
+**合并后 DK 要改的（仓库外，本 PR 不改）：** DK 那份未入库的 `qa/checklist.md` 和 QA routine 现在写的是 C1 看 `data/out/briefs/`，合并后要改成 `data/reports/briefs/`（检查文字同步改成「`data/reports/briefs/` 下有当天的 `…_premarket.md` / `…_close.md`」）。`qa/state.json` 不用动。
 
 ## 11. Telegram 低延迟推送
 

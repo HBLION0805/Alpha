@@ -54,3 +54,16 @@ test("restore.sh --ensure starts exactly one scheduler; a second --ensure report
   assert.match(r3.out, /stopped/);
   await waitFor(() => !alive(pid), 3_000, "scheduler gone");
 });
+
+test("restore.sh --stop does not kill a scheduler whose --dir is a different ALPHA_DIR", async () => {
+  const a = tempAlpha(); const b = tempAlpha(); temps.push(a.cleanup, b.cleanup);
+  const s = startSched(a);
+  await waitFor(() => statePid(a.dir) === s.pid, 5_000, "scheduler A state");
+  writeFileSync(join(b.dir, "data/run/scheduler.json"), JSON.stringify({ pid: s.pid, startedAt: new Date().toISOString(), beat: new Date().toISOString() }));
+  const r = await restore(b, "--stop");
+  assert.match(r.out, new RegExp(`pid ${s.pid} is not a scheduler`));
+  assert.ok(alive(s.pid), "scheduler for the other dir still alive");
+  const r2 = await restore(a, "--stop");
+  assert.match(r2.out, new RegExp(`scheduler pid ${s.pid} stopped`));
+  await waitFor(() => !alive(s.pid), 3_000, "scheduler A gone");
+});

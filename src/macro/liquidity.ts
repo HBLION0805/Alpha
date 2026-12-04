@@ -3,11 +3,11 @@
  * FLAG ONLY: one status label, never a trade signal, never changes the brief verdict. Rules: docs/LIQUIDITY_WATCH.md.
  * Pure part: liquidityWatch(data, now) / renderLiquidity(). Fetch part: fetchLiquidity() (FRED / Yahoo / Coinbase, cached, failures → 数据不可用).
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { parseFredCsv, type Obs } from "./fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { USER_AGENT } from "../ingest/rss.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 export const LIQ = {
   dangerSofrIorbPp: 0.10,   // SOFR − IORB above +0.10pp = repo stress (Howell fig3: late-2025 spike)
@@ -124,7 +124,7 @@ export function parseCoinbaseCandles(j: unknown, now = new Date()): Obs[] {
 }
 export interface FetchOpts { now: Date; offline?: boolean; cachePath?: string; ttlHours?: number; timeoutMs?: number }
 export async function fetchLiquidity(o: FetchOpts): Promise<{ data: LiqData; meta: LiqMeta }> {
-  const cachePath = o.cachePath ?? "data/out/liquidity-cache.json", ttl = (o.ttlHours ?? 6) * 3600_000, timeout = o.timeoutMs ?? 20_000;
+  const cachePath = o.cachePath ?? outPath("liquidity-cache.json"), ttl = (o.ttlHours ?? 6) * 3600_000, timeout = o.timeoutMs ?? 20_000;
   const cache: LiqCache = existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, "utf8")) : {};
   const since = new Date(o.now.getTime() - 420 * 864e5).toISOString().slice(0, 10);
   const data: LiqData = {}, meta: LiqMeta = { source: {}, errors: {} };
@@ -148,6 +148,6 @@ export async function fetchLiquidity(o: FetchOpts): Promise<{ data: LiqData; met
     if (c) { data[id] = c.obs; meta.source[id] = `${c.source}（抓取失败，用缓存 ${c.fetchedAt.slice(0, 16)}Z）`; }
     else meta.errors[id] = errs.join("; ").slice(0, 120);
   }));
-  if (dirty) { mkdirSync(dirname(cachePath), { recursive: true }); writeFileSync(cachePath + ".tmp", JSON.stringify(cache) + "\n"); renameSync(cachePath + ".tmp", cachePath); }
+  if (dirty) writeAtomic(cachePath, JSON.stringify(cache) + "\n");
   return { data, meta };
 }

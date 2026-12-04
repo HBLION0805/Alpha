@@ -1,12 +1,12 @@
 /**
  * npm run options -- chain.json [--direction bull|bear|neutral] [--bars spy-daily.json] [--earnings earnings.json]
- *   [--book positions.json] [--journal journal.json] [--vix 17.2] [--no-save] [--out data/out/options-latest.md]
+ *   [--book positions.json] [--journal journal.json] [--vix 17.2] [--no-save] [--out <outDir()>/options-latest.md]
  * [--proposal trade.json]  → enforced pre-trade checks (assignment plan, per-leg risk, buying power, time buffer...)
  * direction: bull | bear | neutral | big_move | hedge
  * chain.json = normalized chain (see test/fixtures/spy-chain-robinhood-2026-10-14.json). Build it from saved Robinhood
  * MCP output with: npm run options -- --rh-instruments a.json,b.json --rh-quotes q.json --spot 769.6 --symbol SPY --write-chain chain.json
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parseInput, CalendarFileSchema, ProposalSchema } from "../adapters/schemas.ts";
@@ -25,10 +25,11 @@ import { proposalPlan, renderPlan } from "../options/plan.ts";
 import { parseBars } from "../levels.ts";
 import type { CalendarEvent } from "../ingest/officialCalendar.ts";
 import type { Direction } from "../options/matrix.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   direction: { type: "string", default: "neutral" }, bars: { type: "string" }, earnings: { type: "string" }, book: { type: "string" }, journal: { type: "string" }, proposal: { type: "string" },
-  vix: { type: "string" }, "no-save": { type: "boolean" }, out: { type: "string", default: "data/out/options-latest.md" },
+  vix: { type: "string" }, "no-save": { type: "boolean" }, out: { type: "string", default: outPath("options-latest.md") },
   "rh-instruments": { type: "string" }, "rh-quotes": { type: "string" }, spot: { type: "string" }, symbol: { type: "string", default: "SPY" }, "write-chain": { type: "string" },
 } });
 const read = (p: string) => unwrapJson(readFileSync(p, "utf8"));
@@ -100,7 +101,6 @@ if (values.proposal) {
   extra.push(...renderPlan(plan));
 }
 const md0 = renderDashboard(dash, extra), md = banner ? md0.replace("\n", `\n\n> ⚠️ ${banner}\n`) : md0;
-mkdirSync(dirname(values.out!), { recursive: true });
 const jsonPath = values.out!.replace(/\.md$/, "") + ".json";
-for (const [p, body] of [[values.out!, md], [jsonPath, JSON.stringify(json, null, 2) + "\n"]] as const) { writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); }
+for (const [p, body] of [[values.out!, md], [jsonPath, JSON.stringify(json, null, 2) + "\n"]] as const) writeAtomic(p, body);
 process.stdout.write(md);

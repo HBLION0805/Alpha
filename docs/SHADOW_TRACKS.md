@@ -2,11 +2,11 @@
 
 Source of the rules: /workspace/vibe-trial (round 2, pre-registered 2026-10-17): `report.md`, `results_v2.json`,
 `runs/v2a_spy_longonly_event/code/signal_engine.py`, `runs/v2b_spy_longshort_event/code/signal_engine.py` (identical except `LONG_ONLY`).
-Nothing was retuned. Code: `src/shadow/engine.ts` (pure), `src/cli/shadow.ts`. Ledger: `data/out/shadow/ledger.json` (gitignored).
+Nothing was retuned. Code: `src/shadow/engine.ts` (pure), `src/cli/shadow.ts`. Ledger: `data/reports/shadow/ledger.json` (`ALPHA_OUT_DIR`; gitignored).
 **Virtual only. Completely separate from the paper journal (data/journal/paper.json); never counted toward readiness, caps, sins, 门槛校准 or confidence.**
 
 ## Common rules (both tracks, exactly as in signal_engine.py)
-1. **Leader** — the day's Alpha leading scenario from the post-close brief (`data/out/brief-latest.json`, generated on that ET date at/after 16:00, i.e. the 16:30 run).
+1. **Leader** — the day's Alpha leading scenario from the post-close brief (`data/reports/brief-latest.json`, generated on that ET date at/after 16:00, i.e. the 16:30 run).
    SPY direction: `melt_up` → long (+1); `hawkish`, `risk_off` → short (−1); `base` or no leader (tie) → no trade. No post-close brief for the day → no new entry (logged).
 2. **Confirmations** (tradeplan.ts L166-194), measured on the signal day, each on its own Yahoo daily observations (as-of the signal date):
    10Y yield (^TNX) 5-day change ≥ 3 bp, DXY (DX-Y.NYB) 5-day ≥ 0.3%, WTI (CL=F) 5-day ≥ 1.5%, SPY own 5-day ≥ 0.5%.

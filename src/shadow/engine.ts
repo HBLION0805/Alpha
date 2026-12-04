@@ -3,7 +3,7 @@
  * Spec: docs/SHADOW_TRACKS.md. Rules are copied from runs/{v2a_spy_longonly_event,v2b_spy_longshort_event}/code/signal_engine.py — NOT retuned.
  *  Track A = v2a: SPY long-only + leader/confirmation macro gate + 48h FOMC/CPI/NFP event gate.
  *  Track B = v2b long/short + the same gates, plus ONE added condition: shorts only while SPY close < its 200-day SMA (signal close).
- * Virtual only: a separate ledger (data/out/shadow/ledger.json), never the paper journal; not counted toward readiness, caps or sins.
+ * Virtual only: a separate ledger (<outDir()>/shadow/ledger.json), never the paper journal; not counted toward readiness, caps or sins.
  * Pure: bars, the day's leader snapshot, confirmations and events are passed in. Idempotent: a bar date is processed once, in order.
  */
 import { etToIso } from "../options/psych.ts";

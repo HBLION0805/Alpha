@@ -130,7 +130,7 @@ test("null premarket + several ChartMiss → 数据缺失, no NaN/undefined", ()
     const out = buildIntraday(input({ slot, q, premarket: null }));
     clean(out);
     assert.match(out, /SPY 标普500：数据缺失 · 来源 Yahoo chart SPY · 拉取失败：HTTP 404/);
-    assert.match(out, /今天没有盘前 summary（data\/out\/2026-12-01\/premarket\.json），无法对照/);
+    assert.match(out, /今天没有盘前 summary（data\/reports\/2026-12-01\/premarket\.json），无法对照/);
     assert.match(out, /进攻\/防守：数据缺失，无法判断/);
     assert.match(out, /TLT[\s\S]*判断：数据缺失，无法判断/);
     assert.match(out, /传导：数据缺失，无法判断/);

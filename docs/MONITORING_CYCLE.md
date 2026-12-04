@@ -1,6 +1,6 @@
 # 监控循环（overnight / premarket / intraday）
 
-HBL 2026-11-30 要求的每日监控循环。每次运行产出一份中文 markdown 简报到 `data/out/<ET 日期>/`，只读、不下单。
+HBL 2026-11-30 要求的每日监控循环。每次运行产出一份中文 markdown 简报到 `data/reports/<ET 日期>/`（`ALPHA_OUT_DIR`，默认 `data/reports`），只读、不下单。
 
 | 时间（ET） | 命令 | 输出 |
 |---|---|---|
@@ -9,7 +9,7 @@ HBL 2026-11-30 要求的每日监控循环。每次运行产出一份中文 mark
 | 10:30 | `npm run alpha -- --mode intraday --slot 1030` | `intraday-1030.md` |
 | 15:30 | `npm run alpha -- --mode intraday --slot 1530` | `intraday-1530.md` |
 
-可选：`--date YYYY-MM-DD`、`--out data/out`、`--in data/in`、`--journal data/journal`。
+可选：`--date YYYY-MM-DD`、`--out data/reports`、`--in data/in`、`--journal data/journal`。
 
 ## 规则
 - 数据：Yahoo chart API v8（`src/adapters/yahooChart.ts`，带浏览器 UA）。每条报价都写来源和 ET 时间戳；拉取失败写「数据缺失」，不填数字；超过 36 小时的报价标「已滞后」；连续期货（`=F`）较前收变动超过 5% 时标「可能刚换月」。

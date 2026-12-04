@@ -3,7 +3,7 @@
  *   node scripts/scheduler.ts [--crontab scripts/alpha.crontab] [--dir <ALPHA_DIR>]   run (foreground; restore.sh detaches it)
  *   node scripts/scheduler.ts --next [N]                                              print next N fire times per job (ET) and exit
  *   node scripts/scheduler.ts --check                                                 parse the crontab and exit (0 ok)
- * Jobs run as `bash -c <command>` with cwd = ALPHA_DIR, each detached with output appended to data/logs/scheduler-YYYYMMDD.log.
+ * Jobs run as `bash -c <command>` with cwd = ALPHA_DIR, detached; their stdout/stderr append to data/logs/scheduler-jobs.out. The daemon log is data/logs/scheduler-YYYYMMDD.log.
  * Single instance: the daemon holds flock on <ALPHA_DIR>/data/run/scheduler.lock (via a helper child) for its whole life;
  * a second start finds it held, prints "scheduler already running" and exits 0.
  * State: <ALPHA_DIR>/data/run/scheduler.json = {pid, startedAt, beat, crontab, dir}; beat is refreshed every 5 s (the

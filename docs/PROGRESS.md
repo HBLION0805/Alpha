@@ -12,6 +12,11 @@ _Last updated 2026-11-09 ET (drop unfinished Robinhood daily bars. Previously: b
 
 **Delivery is handled:** the 30-minute weekday routine `alpha-2` (08:00–18:30 ET) runs the alerts and messages the user, starting 2026-10-15. The CPI lag on 10/14 happened only because routines had not started yet.
 
+## 2026-12-04 — regenerable output moved to data/reports (reset-safe)
+- `data/out/` was wiped on every box reset ("out" is a reserved directory name; 2026-10-30 and ongoing), taking the QA C1 brief archive `briefs/` with it. `outDir()` (src/storage/paths.ts) now defaults to `data/reports` (`ALPHA_OUT_DIR` still overrides); every CLI default and scripts/run.sh go through it.
+- One-time copy: `migrateLegacyOutDir()` / scripts/migrate-out-dir.ts (called by run.sh, job.sh, restore.sh) copies `data/out` → `data/reports` (recursive, timestamps kept, `data/out` left in place) only when `ALPHA_OUT_DIR` is unset and `data/reports` does not exist. Tests: test/outDir.test.ts.
+- QA C1 now reads `data/reports/briefs/` (docs/RUNTIME.md §10). DK's untracked `qa/checklist.md` and the QA routine must be updated to that path after merge. C2/C3 unchanged (data/journal).
+
 ## 2026-12-04 — GEX second source: Robinhood MCP snapshots (READ-ONLY)
 - `src/options/gexRobinhood.ts`: parse/compute a saved snapshot (`data/in/rh-gex/<date>/<SYM>.json`), same naive GEX convention as CBOE; Robinhood gamma is per $1/share (BS check near ATM ratio 0.92–1.02, no conversion). `assembleRhSnapshot` (raw pages → snapshot; no spot / no quotes → error, never invented), `planRhGex` (nearest 2 expiries + third-Friday monthly), `RH_GEX_WINDOW_PCT` ±5%.
 - `src/options/gexRhStore.ts`: atomic write, `latestRhSnapshot`, `loadRhForSymbols` (missing / stale >18h / ok), optional `refreshRhGex` over the read-only `ChainSource`. `npm run gex-rh` (`--status` / `--build` / `--plan` / `--refresh` / `--show`).
@@ -81,12 +86,12 @@ Paper-trade simulated entries on real data. Journal every trade, review every tr
 
 ## Routine (alpha-2) output paths
 
-The premarket and scenarios reports no longer exist. Read:
-- `data/out/brief-latest.md`: the Chinese daily brief (send this). `data/out/brief-latest.json` has `{generatedAt, verdict, reasons, leader, previousLeader, scenarioChanged, alarms, failed}`.
-- `data/out/scenarios-latest.json`: `{generatedAt, leader, previousLeader, changed}`. **Scenario-changed flag = `changed`** (also `scenarioChanged` in brief-latest.json). It is true only on the run where the leader flipped; the alert itself is also inserted into the store, so it arrives through alerts.
-- `data/out/volume-latest.md`: volume anomalies (written 07:00–09:29 and 16:15–16:59 ET only).
-- `data/out/alerts-latest.md` (latest, regenerable) + `data/journal/alerts.jsonl` (append-only history; `ALPHA_JOURNAL_DIR`): new alerts (also printed on stdout by run.sh).
-- `data/out/digest-latest.md`: digest. `data/out/macro-latest.json` is internal (digest input).
+The premarket and scenarios reports no longer exist. Regenerable output lives in `data/reports/` (`ALPHA_OUT_DIR`, default; reset-safe — it used to be `data/out/`, which every box reset wiped). Read:
+- `data/reports/brief-latest.md`: the Chinese daily brief (send this). `data/reports/brief-latest.json` has `{generatedAt, verdict, reasons, leader, previousLeader, scenarioChanged, alarms, failed}`.
+- `data/reports/scenarios-latest.json`: `{generatedAt, leader, previousLeader, changed}`. **Scenario-changed flag = `changed`** (also `scenarioChanged` in brief-latest.json). It is true only on the run where the leader flipped; the alert itself is also inserted into the store, so it arrives through alerts.
+- `data/reports/volume-latest.md`: volume anomalies (written 07:00–09:29 and 16:15–16:59 ET only).
+- `data/reports/alerts-latest.md` (latest, regenerable) + `data/journal/alerts.jsonl` (append-only history; `ALPHA_JOURNAL_DIR`): new alerts (also printed on stdout by run.sh).
+- `data/reports/digest-latest.md`: digest. `data/reports/macro-latest.json` is internal (digest input).
 
 ## Trump posts (2026-10-15)
 

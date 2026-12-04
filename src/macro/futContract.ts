@@ -4,7 +4,7 @@
  * onto the new contract's price, so a close-to-close change on a roll day is partly the calendar spread.
  * Rule: front = `underlyingSymbol` of the continuous quote; 1d % = that contract's price ÷ the SAME contract's previous close − 1.
  * History = that contract's own bars (frontContinuous; older part ratio back-adjusted). Missing → price only / nothing → n/a, no alarm.
- * Roll label 「已换月至 X」 only from the saved state (data/out/futures-front.json). Pure functions; the CLI fetches.
+ * Roll label 「已换月至 X」 only from the saved state (<outDir()>/futures-front.json, default data/reports). Pure functions; the CLI fetches.
  */
 import type { Obs } from "./fetch.ts";
 import { frontContinuous } from "./wtiFront.ts";
