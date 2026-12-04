@@ -31,7 +31,14 @@ export function rhGexConfig(path = "config/gex.json", env: NodeJS.ProcessEnv = p
   };
 }
 
-export const rhSnapshotPath = (inDir: string, date: string, sym: string) => join(inDir, "rh-gex", date, `${sym.toUpperCase()}.json`);
+/** Path-safe inputs: ticker-like symbol (after toUpperCase) and a real calendar date YYYY-MM-DD. */
+export const validRhSymbol = (sym: string) => /^[A-Z][A-Z0-9.]{0,9}$/.test(sym.toUpperCase());
+export const validRhDate = (d: string) => DATE_DIR.test(d) && Number.isFinite(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().slice(0, 10) === d;
+export function rhSnapshotPath(inDir: string, date: string, sym: string): string {
+  if (!validRhSymbol(sym)) throw new Error(`Robinhood snapshot: invalid symbol ${JSON.stringify(sym)}`);
+  if (!validRhDate(date)) throw new Error(`Robinhood snapshot: invalid date ${JSON.stringify(date)}`);
+  return join(inDir, "rh-gex", date, `${sym.toUpperCase()}.json`);
+}
 
 /** Atomic write (tmp + rename). Date dir defaults to the ET date of fetchedAt. */
 export function writeRhSnapshot(inDir: string, snap: RhSnapshot, date = etDay(snap.fetchedAt)): string {
@@ -74,7 +81,7 @@ export function loadRhForSymbols(inDir: string, syms: string[], now: Date | numb
       const fetchedAt = (l.snap as { fetchedAt?: string }).fetchedAt, fr = snapshotFreshness(fetchedAt, now, maxAgeH);
       if (fr.status !== "ok") return { symbol, status: fr.status, fetchedAt, path: l.path, ageH: fr.ageH };
       try {
-        return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, sets: rhGexSets(parseRhSnapshot(l.snap)) };
+        return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, sets: rhGexSets(parseRhSnapshot(l.snap, now), now) };
       } catch (e) {
         return { symbol, status: "ok", fetchedAt, path: l.path, ageH: fr.ageH, sets: [{ label: "合计", expiries: [], result: { symbol, ok: false, error: (e as Error).message } }] };
       }
@@ -107,8 +114,9 @@ export async function refreshRhGex(client: ChainSource, symbol: string, o: RhRef
   if (!plan.expiries.length) throw new Error(`${sym}: no expirations on/after ${o.today}`);
   const lo = spot * (1 - w), hi = spot * (1 + w), exps = new Set(plan.expiries);
   const all: OptionInstrument[] = [], instPages: unknown[] = [];
-  let cursor: string | undefined;
-  for (let n = 0; n < (o.maxPages ?? 30); n++) {
+  let cursor: string | undefined, pagingTruncated = false;
+  const maxPages = o.maxPages ?? 30;
+  for (let n = 0; n < maxPages; n++) {
     const page = await call(() => client.optionInstruments({ symbol: sym, expirationDates: plan.expiries, cursor, spot }));
     instPages.push(page);
     const { instruments, next } = instrumentPage(page);
@@ -116,6 +124,7 @@ export async function refreshRhGex(client: ChainSource, symbol: string, o: RhRef
     const ks = all.map((i) => Number(i.strike_price)), ascending = ks.every((k, j) => j === 0 || k >= ks[j - 1]!);
     if (!next || (ascending && ks.length && ks.at(-1)! > hi)) break;
     cursor = next;
+    if (n === maxPages - 1) pagingTruncated = true; // still a `next` and strikes have not passed hi
   }
   const seen = new Set<string>();
   const want = all.filter((i) => {
@@ -125,6 +134,6 @@ export async function refreshRhGex(client: ChainSource, symbol: string, o: RhRef
   });
   const quotePages: unknown[] = [];
   for (const ids of chunk(want.map((i) => i.id), QUOTE_BATCH)) quotePages.push(await call(() => client.optionQuotes(ids)));
-  const snap = assembleRhSnapshot({ symbol: sym, pages: [eq, ch, ...instPages, ...quotePages], expiries: plan.expiries, monthly: plan.monthly, windowPct: w, now: (o.now ?? (() => new Date()))() });
+  const snap = assembleRhSnapshot({ symbol: sym, pages: [eq, ch, ...instPages, ...quotePages], expiries: plan.expiries, monthly: plan.monthly, windowPct: w, now: (o.now ?? (() => new Date()))(), pagingTruncated });
   return { snap, calls };
 }

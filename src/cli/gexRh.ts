@@ -15,7 +15,7 @@ import { expirationsFromChain, type ChainSource } from "../options/chainRefresh.
 import { QUOTE_BATCH } from "../options/chainWindow.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
 import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare } from "../options/gexRobinhood.ts";
-import { etDay, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
+import { etDay, validRhDate, validRhSymbol, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
 
 const { values } = parseArgs({ options: {
   status: { type: "boolean" }, build: { type: "string" }, raw: { type: "string" }, date: { type: "string" }, expiries: { type: "string" },
@@ -25,6 +25,8 @@ const { values } = parseArgs({ options: {
 } });
 const inDir = values.in!, cfg = rhGexConfig(), now = new Date();
 const symArg = (values.build ?? values.plan)?.toUpperCase();
+if (symArg !== undefined && !validRhSymbol(symArg)) { console.error(`[gex-rh] 标的代码不合法：${JSON.stringify(symArg)}（需以字母开头，最多 10 位 A-Z0-9.）`); process.exit(2); }
+if (values.date !== undefined && !validRhDate(values.date)) { console.error(`[gex-rh] --date 需为真实日期 YYYY-MM-DD：${JSON.stringify(values.date)}`); process.exit(2); }
 const windowPct = values.window ? Number(values.window) : symArg ? rhWindowFor(cfg, symArg) : cfg.windowPct;
 if (!(windowPct > 0 && windowPct < 1)) { console.error(`[gex-rh] --window 需在 (0,1) 内，例如 0.05`); process.exit(2); }
 const etTime = (iso: string) => `${new Date(iso).toLocaleString("zh-CN", { timeZone: "America/New_York", hour12: false })} ET`;
@@ -32,6 +34,9 @@ const summary = (path: string, s: ReturnType<typeof assembleRhSnapshot>) => {
   const p = parseRhSnapshot(s);
   return `[gex-rh] ${s.symbol} → ${path} · spot ${s.spot} · 合约 ${s.counts.instruments} · 报价 ${s.counts.quotes} · 可用 ${p.rows.length} · gamma 缺失 ${p.excluded.nullGamma} · 无报价 ${p.excluded.noQuote} · 窗口 ±${+(s.strikeWindowPct * 100).toFixed(2)}% · 到期 ${s.expiries.join(",")}${s.monthly ? `（月度 ${s.monthly}）` : ""} · fetchedAt ${etTime(s.fetchedAt)}`;
 };
+
+const covLine = (s: ReturnType<typeof assembleRhSnapshot>) => { const c = s.coverage;
+  return c.complete ? `[gex-rh] ${s.symbol} 覆盖：✅ 完整 (${c.quotedInWindow}/${c.listedInWindow}, ${Math.round(c.ratio * 100)}%)` : `[gex-rh] ${s.symbol} ⚠️ 覆盖不全：${c.reasons.join("；")}`; };
 
 if (values.build) {
   if (!values.raw) { console.error("[gex-rh] --build 需要 --raw <dir>"); process.exit(2); }
@@ -42,6 +47,7 @@ if (values.build) {
       expiries: values.expiries?.split(",").map((x) => x.trim()).filter(Boolean), monthly: values.monthly });
     const path = writeRhSnapshot(inDir, snap, values.date ?? etDay(snap.fetchedAt));
     console.log(summary(path, snap) + ` · 文件 ${files}`);
+    console.log(covLine(snap));
   } catch (e) { console.error(`[gex-rh] ${values.build}: ${(e as Error).message}`); process.exit(1); }
   process.exit(0);
 }
@@ -74,7 +80,7 @@ if (values.refresh) {
   for (const s of cfg.symbols) { // concurrency 1; one failure does not stop the rest
     try {
       const { snap, calls } = await refreshRhGex(client, s, { today: etDay(now), windowPct: values.window ? windowPct : rhWindowFor(cfg, s), delayMs: Number(values.delay) });
-      console.error(summary(writeRhSnapshot(inDir, snap), snap) + ` · 调用 ${calls}`);
+      console.error(summary(writeRhSnapshot(inDir, snap), snap) + ` · 调用 ${calls}`); console.error(covLine(snap));
     } catch (e) { console.error(`[gex-rh] ${s}: ❌ ${(e as Error).message}`); process.exitCode = 1; }
   }
 }
@@ -98,5 +104,5 @@ console.log(`# Robinhood GEX 快照状态（${cfg.symbols.join(",")}；>${cfg.ma
 for (const st of loadRhForSymbols(inDir, cfg.symbols, now, cfg.maxAgeH)) {
   if (st.status === "missing") { console.log(`- ${st.symbol}: ❔ 数据缺失（${inDir}/rh-gex/<date>/${st.symbol}.json）`); continue; }
   const age = st.ageH == null ? "?" : `${st.ageH.toFixed(1)}h`;
-  console.log(`- ${st.symbol}: ${st.status === "ok" ? "✅" : "⚠️ 快照过期"} 抓取于 ${st.fetchedAt ? etTime(st.fetchedAt) : "未知"} · ${age} 前 · ${st.path}`);
+  console.log(`- ${st.symbol}: ${st.status === "ok" ? "✅" : st.status === "invalid" ? "⚠️ 快照时间在未来（检查时钟）" : "⚠️ 快照过期"} 抓取于 ${st.fetchedAt ? etTime(st.fetchedAt) : "未知"} · ${age} 前 · ${st.path}`);
 }

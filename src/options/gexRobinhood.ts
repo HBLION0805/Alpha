@@ -7,10 +7,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { normPdf } from "./bs.ts";
 import { fmtB, px, type GexOut } from "./gex.ts";
+import { expirationsFromChain } from "./chainRefresh.ts";
 
 export const RH_GEX_MAX_AGE_H = 18;
 const NY = "America/New_York";
 const etDate = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: NY });
+/** Expiry still live at `now`: after today (ET), or today before 16:15 ET (same rule as gex.ts parseCboe). */
+const liveAt = (now: Date | number | string) => {
+  const d = new Date(now), today = d.toLocaleDateString("en-CA", { timeZone: NY });
+  const hm = Number(d.toLocaleTimeString("en-GB", { timeZone: NY, hour: "2-digit", minute: "2-digit" }).replace(":", ""));
+  return (exp: string) => exp > today || (exp === today && hm < 1615);
+};
 const etTime = (iso: string) => `${new Date(iso).toLocaleString("zh-CN", { timeZone: NY, hour12: false })} ET`;
 
 /** Parse saved MCP text: plain JSON, or a text wrapper (newlines/CR stripped, outermost {...} taken). Throws if unparseable. */
@@ -28,19 +35,25 @@ export function loadRhSnapshot(path: string): unknown | null {
 
 export interface RhRow { exp: string; cp: "C" | "P"; K: number; oi: number; g: number; iv: number | null }
 export interface RhExcluded { noQuote: number; nullGamma: number; nullOi: number; zeroOi: number; expired: number; outsideExpiries: number }
-export interface RhParsed { symbol: string; spot: number; spotAsOf: string; fetchedAt: string; expiries: string[]; monthly: string | null; windowPct: number; rows: RhRow[]; excluded: RhExcluded }
+export interface RhCoverage {
+  lo: number; hi: number; planned: string[]; plannedFrom: "chain" | "opts" | "quoted"; missingExpiries: string[];
+  perExpiry: Record<string, { calls: number; puts: number; minK: number | null; maxK: number | null }>;
+  listedInWindow: number; quotedInWindow: number; ratio: number; pagingTruncated: boolean; futureQuoteTimes: number; complete: boolean; reasons: string[];
+}
+export interface RhParsed { symbol: string; spot: number; spotAsOf: string; fetchedAt: string; expiries: string[]; monthly: string | null; windowPct: number; rows: RhRow[]; excluded: RhExcluded; coverage: RhCoverage | null }
 type Inst = { id: string; expiration_date: string; strike_price: string; type: "call" | "put" };
 type Q = { instrument_id: string; gamma?: string | null; open_interest?: number | null; implied_volatility?: string | null };
 const pages = (x: unknown): unknown[] => (Array.isArray(x) ? x : x == null ? [] : [x]);
 const num = (x: unknown): number | null => (x == null || x === "" ? null : Number.isFinite(Number(x)) ? Number(x) : null);
 
-export function parseRhSnapshot(snap: unknown): RhParsed {
-  const s = snap as { symbol?: string; spot?: number | string; spotAsOf?: string; fetchedAt?: string; expiries?: string[]; monthly?: string | null; strikeWindowPct?: number; instruments?: unknown; quotes?: unknown };
+/** `now` = the viewer's time (default fetchedAt): expiries no longer live at `now` are excluded and counted as expired. */
+export function parseRhSnapshot(snap: unknown, now?: Date | number): RhParsed {
+  const s = snap as { symbol?: string; spot?: number | string; spotAsOf?: string; fetchedAt?: string; expiries?: string[]; monthly?: string | null; strikeWindowPct?: number; instruments?: unknown; quotes?: unknown; coverage?: RhCoverage };
   if (!s || typeof s !== "object") throw new Error("Robinhood snapshot: not an object");
   const spot = num(s.spot);
   if (!(spot != null && spot > 0)) throw new Error("Robinhood snapshot: no spot");
   if (!s.fetchedAt || !Number.isFinite(Date.parse(s.fetchedAt))) throw new Error("Robinhood snapshot: no fetchedAt");
-  const expiries = [...new Set(s.expiries ?? [])].sort(), today = etDate(s.fetchedAt);
+  const expiries = [...new Set(s.expiries ?? [])].sort(), live = liveAt(now ?? s.fetchedAt);
   const inst = new Map<string, Inst>();
   for (const p of pages(s.instruments)) for (const i of ((p as { data?: { instruments?: Inst[] } }).data?.instruments ?? (p as { instruments?: Inst[] }).instruments ?? [])) inst.set(i.id, i);
   const quotes = new Map<string, Q>();
@@ -50,7 +63,7 @@ export function parseRhSnapshot(snap: unknown): RhParsed {
   for (const [id, m] of inst) {
     const q = quotes.get(id);
     if (!q) { ex.noQuote++; continue; }
-    if (m.expiration_date < today) { ex.expired++; continue; }
+    if (!live(m.expiration_date)) { ex.expired++; continue; }
     if (!expiries.includes(m.expiration_date)) { ex.outsideExpiries++; continue; }
     const g = num(q.gamma);
     if (g == null) { ex.nullGamma++; continue; }
@@ -60,7 +73,7 @@ export function parseRhSnapshot(snap: unknown): RhParsed {
     if (K == null) { ex.noQuote++; continue; }
     rows.push({ exp: m.expiration_date, cp: m.type === "call" ? "C" : "P", K, oi: q.open_interest, g, iv: num(q.implied_volatility) });
   }
-  return { symbol: s.symbol ?? "", spot, spotAsOf: s.spotAsOf ?? "", fetchedAt: s.fetchedAt, expiries, monthly: s.monthly ?? null, windowPct: num(s.strikeWindowPct) ?? 0.05, rows, excluded: ex };
+  return { symbol: s.symbol ?? "", spot, spotAsOf: s.spotAsOf ?? "", fetchedAt: s.fetchedAt, expiries, monthly: s.monthly ?? null, windowPct: num(s.strikeWindowPct) ?? 0.05, rows, excluded: ex, coverage: s.coverage ?? null };
 }
 
 export interface RhGexResult {
@@ -103,11 +116,11 @@ export function computeRhGex(symbol: string, p: RhParsed, expiries: string[] = p
 }
 
 export interface RhGexSet { label: string; expiries: string[]; result: RhGexOut }
-export function rhGexSets(p: RhParsed): RhGexSet[] {
-  const today = etDate(p.fetchedAt), live = p.expiries.filter((e) => e >= today);
+export function rhGexSets(p: RhParsed, now?: Date | number): RhGexSet[] {
+  const isLive = liveAt(now ?? p.fetchedAt), live = p.expiries.filter(isLive);
   const cand: Array<[string, string[]]> = [];
   if (live.length) cand.push(["最近到期", [live[0]!]], ["最近两个到期", live.slice(0, 2)]);
-  if (p.monthly) cand.push(["月度到期", [p.monthly]]);
+  if (p.monthly && isLive(p.monthly)) cand.push(["月度到期", [p.monthly]]);
   cand.push(["合计", live]);
   const out: RhGexSet[] = [];
   for (const [label, ex] of cand) {
@@ -120,12 +133,12 @@ export function rhGexSets(p: RhParsed): RhGexSet[] {
   return out;
 }
 
-export type RhStatus = "ok" | "stale" | "missing";
+export type RhStatus = "ok" | "stale" | "missing" | "invalid";
 export function snapshotFreshness(fetchedAt: string | null | undefined, now: Date | number, maxAgeH = RH_GEX_MAX_AGE_H): { status: RhStatus; ageH: number | null } {
   const t = fetchedAt ? Date.parse(fetchedAt) : NaN;
   if (!Number.isFinite(t)) return { status: "missing", ageH: null };
   const ageH = (Number(now) - t) / 3600_000;
-  return { status: ageH > maxAgeH ? "stale" : "ok", ageH };
+  return { status: ageH < -0.1 ? "invalid" : ageH > maxAgeH ? "stale" : "ok", ageH };
 }
 
 export interface RhCompareInput { symbol: string; status: RhStatus; fetchedAt?: string; sets?: RhGexSet[]; path?: string }
@@ -147,6 +160,7 @@ export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH =
     else L.push(`| ${sym} | CBOE | ${etTime(c.asOfUtc)} | 45 天内全部 | ${px(c.spot)} | ${fmtB(c.net)} | ${px(c.flip)} | ${px(c.callWall)} | ${px(c.putWall)} |`);
     const t = r?.status === "ok" ? total(r) : null;
     if (!r || r.status === "missing") L.push(`| ${sym} | Robinhood | 数据缺失 ${dash}`);
+    else if (r.status === "invalid") L.push(`| ${sym} | Robinhood | 不可用（快照时间在未来，检查时钟） ${dash}`);
     else if (r.status === "stale") L.push(`| ${sym} | Robinhood | 快照过期（抓取于 ${r.fetchedAt ? etTime(r.fetchedAt) : "未知"}，>${maxAgeH}h） ${dash}`);
     else if (!t) { const e = r.sets?.find((x) => x.label.endsWith("合计"))?.result; L.push(`| ${sym} | Robinhood | 不可用（${e && !e.ok ? e.error : "无可用合约"}） ${dash}`); }
     else L.push(`| ${sym} | Robinhood | ${etTime(t.asOfUtc)} | ${t.expiries.map((e) => e.slice(5)).join("、")} | ${px(t.spot)} | ${fmtB(t.net)} | ${px(t.flip)} | ${px(t.callWall)} | ${px(t.putWall)} |`);
@@ -183,7 +197,10 @@ export function thirdFriday(y: number, m: number): string {
   return ymd(y, m, 1 + ((5 - dow1 + 7) % 7) + 14);
 }
 const isThirdFriday = (d: string) => d === thirdFriday(Number(d.slice(0, 4)), Number(d.slice(5, 7)));
-const dayBefore = (d: string) => new Date(Date.parse(`${d}T12:00:00Z`) - 86400_000).toISOString().slice(0, 10);
+const shiftDay = (d: string, n: number) => new Date(Date.parse(`${d}T12:00:00Z`) + n * 86400_000).toISOString().slice(0, 10);
+const dayBefore = (d: string) => shiftDay(d, -1);
+/** Monthly: third Friday, or the Thursday before it when that Friday is not listed (exchange holiday). */
+const isMonthlyIn = (set: Set<string>) => (d: string) => isThirdFriday(d) || (isThirdFriday(shiftDay(d, 1)) && !set.has(shiftDay(d, 1)));
 
 /**
  * Expirations to fetch: nearest 2 on/after `today` + the monthly (third Friday; the Thursday before when that Friday is an exchange
@@ -215,7 +232,7 @@ export function classifyRhPage(p: unknown): RhPageKind {
   return "unknown";
 }
 
-export interface AssembleOpts { symbol: string; pages: unknown[]; expiries?: string[]; monthly?: string | null; windowPct?: number; now: Date }
+export interface AssembleOpts { symbol: string; pages: unknown[]; expiries?: string[]; monthly?: string | null; windowPct?: number; now: Date; pagingTruncated?: boolean }
 /**
  * Build a snapshot (schema read by parseRhSnapshot) from raw pages. Instruments/quotes deduped by id (first wins); instruments of
  * another chain_symbol dropped. An unquoted instrument outside spot×(1±window) or outside the expiries was never meant to be fetched:
@@ -224,7 +241,8 @@ export interface AssembleOpts { symbol: string; pages: unknown[]; expiries?: str
 export function assembleRhSnapshot(o: AssembleOpts) {
   const sym = o.symbol.toUpperCase(), w = o.windowPct ?? RH_GEX_WINDOW_PCT;
   let spot: number | null = null, spotAsOf = "", equity: unknown = null, fetchedAt = "";
-  const inst = new Map<string, Inst>(), quoted = new Map<string, Q>();
+  const inst = new Map<string, Inst>(), quoted = new Map<string, Q>(), chainExp: string[] = [], futureLimit = o.now.getTime() + 60_000;
+  let futureQuoteTimes = 0;
   const kinds: Record<RhPageKind, number> = { equity: 0, chain: 0, instruments: 0, optionQuotes: 0, unknown: 0 };
   for (const p of o.pages) {
     const k = classifyRhPage(p), b = body(p);
@@ -233,23 +251,29 @@ export function assembleRhSnapshot(o: AssembleOpts) {
       const r = (b.results as Array<{ symbol?: string; quote?: Obj }>).find((x) => String(x?.quote?.symbol ?? x?.symbol ?? "").toUpperCase() === sym);
       const v = num(r?.quote?.last_trade_price);
       if (r && v != null && v > 0) { spot = v; spotAsOf = String(r.quote!.venue_last_trade_time ?? r.quote!.updated_at ?? ""); equity = p; }
-    } else if (k === "instruments") {
+    } else if (k === "chain") chainExp.push(...expirationsFromChain(p));
+    else if (k === "instruments") {
       for (const i of b.instruments as Array<Inst & { chain_symbol?: string }>) if (i?.id && !inst.has(i.id) && (!i.chain_symbol || i.chain_symbol.toUpperCase() === sym)) inst.set(i.id, i);
     } else if (k === "optionQuotes") {
       for (const r of b.results as Array<{ quote?: Q & { updated_at?: string } }>) {
         const q = r?.quote;
         if (!q?.instrument_id || quoted.has(q.instrument_id)) continue;
         quoted.set(q.instrument_id, q);
-        if (q.updated_at && Date.parse(q.updated_at) > (Date.parse(fetchedAt) || 0)) fetchedAt = q.updated_at;
+        const t = q.updated_at ? Date.parse(q.updated_at) : NaN;
+        if (t > futureLimit) futureQuoteTimes++; // clock skew / bad data: never let it make the snapshot look fresh
+        else if (t > (Date.parse(fetchedAt) || 0)) fetchedAt = q.updated_at!;
       }
     }
   }
   if (spot == null) throw new Error(`Robinhood snapshot ${sym}: no equity quote / last_trade_price for ${sym} in ${o.pages.length} pages`);
   if (!quoted.size) throw new Error(`Robinhood snapshot ${sym}: no option quotes in ${o.pages.length} pages`);
   const quotedExp = [...inst.values()].filter((i) => quoted.has(i.id)).map((i) => i.expiration_date);
-  const expiries = o.expiries?.length ? [...new Set(o.expiries)].sort() : [...new Set(quotedExp)].sort();
-  const monthly = o.monthly !== undefined ? o.monthly : (expiries.find(isThirdFriday) ?? null);
+  const plan = chainExp.length ? planRhGex(chainExp, etDate(o.now.toISOString())) : null;
+  const plannedFrom = o.expiries?.length ? "opts" : plan ? "chain" : "quoted";
+  const expiries = o.expiries?.length ? [...new Set(o.expiries)].sort() : plan ? plan.expiries : [...new Set(quotedExp)].sort();
+  const monthly = o.monthly !== undefined ? o.monthly : plan && plannedFrom === "chain" ? plan.monthly : (expiries.find(isMonthlyIn(new Set(chainExp.length ? chainExp : expiries))) ?? null);
   const lo = spot * (1 - w), hi = spot * (1 + w), exps = new Set(expiries);
+  const coverage = rhCoverage([...inst.values()], new Set(quoted.keys()), expiries, plannedFrom, lo, hi, !!o.pagingTruncated, futureQuoteTimes);
   let outsideWindow = 0, outsideExpiries = 0;
   const kept = [...inst.values()].filter((i) => {
     if (quoted.has(i.id)) return true;
@@ -260,8 +284,38 @@ export function assembleRhSnapshot(o: AssembleOpts) {
   });
   return {
     symbol: sym, source: "robinhood-mcp", fetchedAt: fetchedAt || o.now.toISOString(), spot, spotAsOf, expiries, monthly,
-    strikeWindowPct: w, equity, instruments: [{ data: { instruments: kept } }], quotes: [{ data: { results: [...quoted.values()].map((quote) => ({ quote })) } }],
+    strikeWindowPct: w, coverage, equity, instruments: [{ data: { instruments: kept } }], quotes: [{ data: { results: [...quoted.values()].map((quote) => ({ quote })) } }],
     counts: { pages: { total: o.pages.length, ...kinds }, instruments: kept.length, quotes: quoted.size, droppedUnquotedOutsideWindow: outsideWindow, droppedUnquotedOutsideExpiries: outsideExpiries },
   };
 }
 export type RhSnapshot = ReturnType<typeof assembleRhSnapshot>;
+
+/**
+ * Coverage of a ±window snapshot, from ALL listed instruments (before unquoted ones are dropped). chainWindow.windowComplete is not
+ * reused: it answers "are N strikes each side of spot listed yet" for chains.ts and needs ascending pages; here the window is a price
+ * band, so the listing must reach both band edges per expiry × right and the edge strikes must actually be quoted.
+ */
+export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], plannedFrom: RhCoverage["plannedFrom"], lo: number, hi: number, pagingTruncated: boolean, futureQuoteTimes: number): RhCoverage {
+  const reasons: string[] = [], perExpiry: RhCoverage["perExpiry"] = {}, missingExpiries: string[] = [], f = (x: number) => +x.toFixed(2);
+  if (!planned.length) reasons.push("无计划到期");
+  if (plannedFrom === "quoted") reasons.push("无 chain 页，到期计划未核对");
+  if (pagingTruncated) reasons.push("instrument 翻页在 maxPages 处停止");
+  let listedInWindow = 0, quotedInWindow = 0;
+  for (const e of planned) {
+    const pe = (perExpiry[e] = { calls: 0, puts: 0, minK: null as number | null, maxK: null as number | null });
+    for (const t of ["call", "put"] as const) {
+      const ofT = all.filter((i) => i.expiration_date === e && i.type === t), ks = ofT.map((i) => Number(i.strike_price));
+      const qk = ofT.filter((i) => quoted.has(i.id)).map((i) => Number(i.strike_price)), inW = ks.filter((k) => k >= lo && k <= hi);
+      listedInWindow += inW.length; quotedInWindow += qk.filter((k) => k >= lo && k <= hi).length;
+      if (t === "call") pe.calls = qk.length; else pe.puts = qk.length;
+      if (qk.length) { pe.minK = Math.min(pe.minK ?? Infinity, ...qk); pe.maxK = Math.max(pe.maxK ?? -Infinity, ...qk); }
+      if (!qk.length) { reasons.push(`${e} 无 ${t} 报价`); continue; }
+      const miss = [...(ks.some((k) => k <= lo) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi) ? [] : [["上沿", f(hi)]])];
+      if (miss.length) reasons.push(`${e} ${t} 行权价未覆盖到${miss.map((m) => m[0]).join("/")} ${miss.map((m) => m[1]).join("/")}`);
+      for (const k of new Set(inW.length ? [Math.min(...inW), Math.max(...inW)] : [])) if (!qk.includes(k)) reasons.push(`${e} ${t} 窗口边缘行权价 ${k} 无报价`);
+    }
+    if (!pe.calls && !pe.puts) missingExpiries.push(e);
+  }
+  return { lo, hi, planned, plannedFrom, missingExpiries, perExpiry, listedInWindow, quotedInWindow, ratio: listedInWindow ? quotedInWindow / listedInWindow : 0,
+    pagingTruncated, futureQuoteTimes, complete: !reasons.length, reasons };
+}
