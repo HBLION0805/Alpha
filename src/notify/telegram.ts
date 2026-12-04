@@ -6,7 +6,9 @@ import { redact } from "./telegramEnv.ts";
 
 export type SendResult =
   | { ok: true; messageId: number | null; ms: number }
-  | { ok: false; status: number | "error" | "timeout"; retryAfterS?: number; description: string; permanent: boolean; ms: number };
+  | { ok: false; status: number | "error" | "timeout"; retryAfterS?: number; description: string; permanent: boolean; ms: number;
+      /** Telegram sent parameters.migrate_to_chat_id (group upgraded to a supergroup): a chat-wide error; the new id itself is never kept */
+      migrateToChatId?: true };
 
 export interface SendOpts { token: string; chatId: string; text: string; fetchImpl?: typeof fetch; timeoutMs?: number; apiBase?: string }
 
@@ -25,7 +27,7 @@ export async function sendMessage({ token, chatId, text, fetchImpl = fetch, time
       body: JSON.stringify({ chat_id: chatId, text, link_preview_options: { is_disabled: true } }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-    let body: { ok?: boolean; description?: string; result?: { message_id?: number }; parameters?: { retry_after?: number } } = {};
+    let body: { ok?: boolean; description?: string; result?: { message_id?: number }; parameters?: { retry_after?: number; migrate_to_chat_id?: unknown } } = {};
     let raw = "";
     try { raw = await res.text(); body = JSON.parse(raw); } catch { /* non-JSON body */ }
     if (res.ok && body.ok) return { ok: true, messageId: typeof body.result?.message_id === "number" ? body.result.message_id : null, ms: Date.now() - t0 };
@@ -35,6 +37,7 @@ export async function sendMessage({ token, chatId, text, fetchImpl = fetch, time
     };
     const ra = body.parameters?.retry_after;
     if (typeof ra === "number" && Number.isFinite(ra) && ra >= 0) out.retryAfterS = ra;
+    if (body.parameters?.migrate_to_chat_id !== undefined) { out.migrateToChatId = true; out.description += " (migrate_to_chat_id)"; }
     return out;
   } catch (e) {
     const err = e as Error;

@@ -54,3 +54,14 @@ test("withStatusLine: prefix + blank line, no-op on null (the brief.ts / alerts.
   assert.equal(withStatusLine("", "⚠ x"), "⚠ x\n\n");
   assert.equal(withStatusLine("# brief\n", null), "# brief\n");
 });
+
+test("statusLine: ok:true + a skip < 24 h old → skip line (ET); ≥ 24 h or no skippedAt → null; ok:false unchanged", () => {
+  const now = new Date("2026-12-04T17:00:00Z");
+  const body = (skippedAt: string | undefined, ok = true) => file(JSON.stringify({ ok, skipped: 2, lastSkipped: { lineNo: 9, at: "2026-12-04T14:00:00Z", headline: `Fed holds ${FAKE}`, ...(skippedAt ? { skippedAt } : {}) }, updatedAt: "x" }));
+  const l = telegramStatusLine(body("2026-12-04T15:00:00Z"), now);
+  assert.equal(l, "⚠ Telegram 推送：24 小时内跳过 2 条（最近：12-04 09:00 ET Fed holds <redacted>，12-04 10:00 ET 跳过）");
+  assert.equal(telegramStatusLine(body("2026-12-03T16:00:00Z"), now), null, "25 h ago");
+  assert.equal(telegramStatusLine(body(undefined), now), null);
+  assert.equal(telegramStatusLine(body("garbage"), now), null);
+  assert.match(telegramStatusLine(body("2026-12-04T15:00:00Z", false), now) ?? "", /^⚠ Telegram 推送失败：数据缺失 起，数据缺失 次，数据缺失，已跳过 2 条（最近：12-04 09:00 ET Fed holds <redacted>）$/);
+});

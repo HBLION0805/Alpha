@@ -2,21 +2,28 @@
  * Core of scripts/telegram-notifier.ts: deliver new complete lines of alerts.jsonl to Telegram, in order, AT LEAST ONCE.
  * Crash window: if the process dies after Telegram accepted the last chunk of a line but before the cursor file was
  * renamed into place (milliseconds), that one alert is sent again after the restart. Lines are never silently dropped,
- * except poison-400 lines (skipped and flagged) and backlog digests (collapsed into one "skipped N" line).
+ * except poison-400 lines (skipped and flagged, only once the skip notice was accepted) and backlog digests (collapsed into one "skipped N" line).
  * The cursor only advances (and is saved) after ALL chunks of a line were accepted; a failed chunk
  * is retried later (backoffMs, honoring retry_after) and chunks already accepted are never resent within the process.
  */
-import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
 import { advance, eofStart, initAtEof, loadCursor, readNew, saveCursor, verify, type Cursor } from "./cursor.ts";
 import { etShort, formatAlert } from "./format.ts";
 import { backoffMs, type SendResult } from "./telegram.ts";
 import { redact } from "./telegramEnv.ts";
+import { SKIP_VISIBLE_MS } from "./statusLine.ts"; // a skip stays visible (status file + status line) this long
+
+export { SKIP_VISIBLE_MS };
 
 export const FAIL_STATUS_AFTER = 3;
-/** a line answered 400 (line-specific, permanent) this many times is skipped and flagged */
+/** a line answered a line-specific 400 (see isLine400) this many times is skipped and flagged, once the skip notice is accepted */
 export const POISON_TRIES = 3;
+/** 400 descriptions that hit EVERY message (wrong/upgraded chat, no rights): global failures, never poison */
+export const GLOBAL_400 = /chat not found|upgraded|migrate_to_chat_id|not enough rights|PEER_ID|CHAT_WRITE_FORBIDDEN/i;
+/** true only for a 400 about this message itself (a poison candidate); chat-wide 400s and every other failure are global */
+export const isLine400 = (r: Extract<SendResult, { ok: false }>): boolean => r.status === 400 && !r.migrateToChatId && !GLOBAL_400.test(r.description);
 /** backlog: rows whose `at` is older than this are collapsed into one digest line */
 export const BACKLOG_AGE_MS = 30 * 60_000;
 /** backlog: at most this many fresh rows are sent individually per pass; older ones are collapsed */
@@ -41,11 +48,14 @@ export interface NotifierState {
   jsonlMissingLogged: boolean;
   /** per line (startOffset:sha) → 400 answers so far */
   poison: Map<string, number>;
-  /** lines skipped after POISON_TRIES × 400 (this process) */
+  /** lines skipped after POISON_TRIES × 400 within the last SKIP_VISIBLE_MS (= skipTimes.length) */
   skipped: number;
-  lastSkipped: { lineNo: number; at: string | null; headline: string } | null;
+  /** when each of those skips happened (ms) */
+  skipTimes: number[];
+  /** most recent skip (headline redacted); null once older than SKIP_VISIBLE_MS */
+  lastSkipped: { lineNo: number; at: string | null; headline: string; skippedAt: string } | null;
 }
-export const newState = (): NotifierState => ({ cursor: null, verified: false, lastStat: "", progress: new Map(), detected: new Map(), failures: 0, failSince: null, attempt: 0, nextTryAt: 0, jsonlMissingLogged: false, poison: new Map(), skipped: 0, lastSkipped: null });
+export const newState = (): NotifierState => ({ cursor: null, verified: false, lastStat: "", progress: new Map(), detected: new Map(), failures: 0, failSince: null, attempt: 0, nextTryAt: 0, jsonlMissingLogged: false, poison: new Map(), skipped: 0, skipTimes: [], lastSkipped: null });
 
 export interface ProcessOpts {
   jsonl: string;
@@ -73,6 +83,34 @@ export function writeJsonAtomic(p: string, body: unknown): void {
   writeFileSync(tmp, JSON.stringify(body) + "\n"); renameSync(tmp, p);
 }
 export const removeStatus = (p: string) => { try { rmSync(p, { force: true }); } catch { /* ignore */ } };
+
+/** drop skips older than SKIP_VISIBLE_MS */
+const pruneSkips = (st: NotifierState, nowMs: number) => {
+  st.skipTimes = st.skipTimes.filter((x) => nowMs - x < SKIP_VISIBLE_MS); st.skipped = st.skipTimes.length;
+  if (!st.skipped) st.lastSkipped = null;
+};
+/** status after a success: {ok:true, skipped, lastSkipped} while a skip is < 24 h old (evidence), else no file */
+function writeOkStatus(statusPath: string, st: NotifierState, now: Date): void {
+  pruneSkips(st, now.getTime());
+  if (st.skipped > 0) writeJsonAtomic(statusPath, { ok: true, skipped: st.skipped, lastSkipped: st.lastSkipped, updatedAt: now.toISOString() });
+  else removeStatus(statusPath);
+}
+/**
+ * Daemon start / env recovery: a failure in a status file left behind is stale (failure counts live in the process),
+ * but a skip < 24 h old is kept as {ok:true, skipped, lastSkipped} and carried into `st`; otherwise the file is removed.
+ */
+export function carrySkips(statusPath: string, st: NotifierState, now: Date = new Date()): void {
+  try {
+    const s = JSON.parse(readFileSync(statusPath, "utf8")) as { skipped?: unknown; lastSkipped?: Record<string, unknown> | null };
+    const ls = s?.lastSkipped, t = typeof ls?.skippedAt === "string" ? Date.parse(ls.skippedAt) : NaN;
+    const n = typeof s.skipped === "number" && Number.isInteger(s.skipped) && s.skipped > 0 ? s.skipped : 1;
+    if (ls && Number.isFinite(t) && t <= now.getTime() && !st.lastSkipped) {
+      st.lastSkipped = { lineNo: Number(ls.lineNo) || 0, at: typeof ls.at === "string" ? ls.at : null, headline: redact(String(ls.headline ?? "")), skippedAt: String(ls.skippedAt) };
+      st.skipTimes = Array.from({ length: n }, () => t);
+    }
+  } catch { /* missing / corrupt: nothing to carry */ }
+  writeOkStatus(statusPath, st, now);
+}
 
 const statKey = (f: string) => { try { const s = statSync(f); return `${s.size}:${s.mtimeMs}`; } catch { return "missing"; } };
 const lag = (from: unknown, to: Date) => { const t = typeof from === "string" ? Date.parse(from) : NaN; return Number.isFinite(t) ? ((to.getTime() - t) / 1000).toFixed(1) : "na"; };
@@ -130,8 +168,7 @@ export async function processPending(o: ProcessOpts): Promise<ProcessResult> {
   const succeeded = () => {
     if (st.failures) log(`send recovered after ${st.failures} failure(s)`);
     st.failures = 0; st.failSince = null; st.attempt = 0; st.nextTryAt = 0;
-    if (st.skipped > 0) writeJsonAtomic(o.statusPath, { ok: true, skipped: st.skipped, lastSkipped: st.lastSkipped, updatedAt: now().toISOString() });
-    else removeStatus(o.statusPath);
+    writeOkStatus(o.statusPath, st, now());
   };
   const forget = (key: string) => { st.progress.delete(key); st.detected.delete(key); st.poison.delete(key); };
 
@@ -148,6 +185,7 @@ export async function processPending(o: ProcessOpts): Promise<ProcessResult> {
     const first = pending[0]!, last = pending[cut - 1]!;
     const text = `跳过 ${cut} 条较早警报（${etShort(ats[0])}–${etShort(ats[cut - 1])}），见 alerts.jsonl`;
     const r = await send(text);
+    // any failure of the digest — a 400 included — never skips anything: the digest is retried/backed off like a global failure
     if (!r.ok) { fail(r, `digest of lines ${first.lineNo}-${last.lineNo}`); return { sent, skipped, pending: true, note: "send failed" }; }
     succeeded();
     st.cursor = advance(st.cursor!, last, now()); saveCursor(o.cursorPath, st.cursor);
@@ -171,18 +209,28 @@ export async function processPending(o: ProcessOpts): Promise<ProcessResult> {
     for (let i = st.progress.get(key) ?? 0; i < chunks.length; i++) {
       const r = await send(chunks[i]!);
       if (r.ok) { st.progress.set(key, i + 1); st.poison.delete(key); succeeded(); continue; }
-      const tries = r.status === 400 ? (st.poison.get(key) ?? 0) + 1 : 0;
-      if (r.status === 400) st.poison.set(key, tries);
-      if (tries < POISON_TRIES) { fail(r, `line ${e.lineNo} chunk ${i + 1}/${chunks.length}`); return { sent, skipped, pending: true, note: "send failed" }; }
-      // poison line: Telegram keeps rejecting it (400) → skip it, flag it, tell the user once (no retry)
+      const where = `line ${e.lineNo} chunk ${i + 1}/${chunks.length}`;
+      // chat-wide 400s (chat not found, upgraded group, no rights, …) and every non-400 are global: never counted, never skipped
+      if (!isLine400(r)) { fail(r, where); return { sent, skipped, pending: true, note: "send failed" }; }
+      const tries = (st.poison.get(key) ?? 0) + 1;
+      st.poison.set(key, tries);
+      if (tries < POISON_TRIES) { fail(r, where); return { sent, skipped, pending: true, note: "send failed" }; }
+      // poison line: Telegram keeps rejecting this message (400). Tell the user FIRST; only an accepted notice lets us skip.
+      const headline = short(redact(typeof row.headline === "string" ? row.headline : "数据缺失", secrets));
+      const n = await send(`⚠ Alpha：一条警报被 Telegram 拒绝（400）已跳过：${etShort(row.at)} ${short(headline, 60)}，见 alerts.jsonl 第 ${e.lineNo} 行`);
+      if (!n.ok) {
+        // the notice failing (any status, 400 included) means we cannot tell the user: global failure, the line stays at the head;
+        // the poison count is kept, so the next pass retries the line normally first and only then the notice
+        fail(n, `skip notice for line ${e.lineNo} (line kept, not skipped)`);
+        return { sent, skipped, pending: true, note: "send failed" };
+      }
       const t = now(), desc = redact(r.description, secrets);
       st.failures++; st.failSince ??= t.toISOString(); st.attempt = 0; st.nextTryAt = 0;
-      st.skipped++; st.lastSkipped = { lineNo: e.lineNo, at: typeof row.at === "string" ? row.at : null, headline: short(row.headline) };
-      log(`skip line ${e.lineNo} after ${tries}× 400 at=${String(row.at ?? "na")} headline="${short(row.headline)}": ${desc}`);
+      st.skipTimes.push(t.getTime()); pruneSkips(st, t.getTime());
+      st.lastSkipped = { lineNo: e.lineNo, at: typeof row.at === "string" ? row.at : null, headline, skippedAt: t.toISOString() };
+      log(`skip line ${e.lineNo} after ${tries}× 400 at=${String(row.at ?? "na")} headline="${headline}": ${desc} (notice sent)`);
       st.cursor = advance(st.cursor!, e, t); saveCursor(o.cursorPath, st.cursor); forget(key); skipped++;
       writeJsonAtomic(o.statusPath, { ok: false, lastError: `line ${e.lineNo} skipped after ${tries}× 400: ${desc}`, since: st.failSince, failures: st.failures, skipped: st.skipped, lastSkipped: st.lastSkipped, updatedAt: t.toISOString() });
-      const n = await send(`⚠ Alpha：一条警报被 Telegram 拒绝（400）已跳过：${etShort(row.at)} ${short(row.headline, 60)}，见 alerts.jsonl 第 ${e.lineNo} 行`);
-      if (!n.ok) log(`skip notice for line ${e.lineNo} not sent: ${n.status} ${redact(n.description, secrets)} (not retried)`);
       poisoned = true;
       break;
     }

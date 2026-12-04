@@ -8,8 +8,10 @@
  * retry every 60 s. Cursor: <journal>/telegram-push-cursor.json (first run starts at EOF and sends nothing).
  * Single instance: flock on <dir>/data/run/telegram-notifier.lock via a helper child (same pattern as scheduler.ts).
  * Heartbeat: <dir>/data/run/telegram-notifier.json {pid, startedAt, beat, jsonl} every 5 s.
- * Failures: after 3 consecutive failed sends <dir>/data/run/telegram-status.json {ok:false,…}; removed on success.
- * A line answered 400 three times is skipped (status keeps {skipped, lastSkipped}; ok:true after the next success); a backlog
+ * Failures: after 3 consecutive failed sends <dir>/data/run/telegram-status.json {ok:false,…}; removed on success unless a
+ * line was skipped < 24 h ago. A line answered a line-specific 400 three times is skipped once the skip notice is accepted
+ * (status keeps {skipped, lastSkipped:{…, skippedAt}} for 24 h; ok:true after the next success); chat-wide 400s (GLOBAL_400)
+ * are global failures and never skip anything; a backlog
  * (rows older than 30 min / beyond the newest 10) is collapsed into one digest line; sends are paced 1.1 s apart.
  * Log: <dir>/data/logs/telegram-YYYYMMDD.log (ET date), incl. per-alert lag (at→ok, detected→ok, firstSeen→ok).
  */
@@ -21,7 +23,7 @@ import { fileURLToPath } from "node:url";
 import { loadTelegramEnv, redact, type TelegramEnv } from "../src/notify/telegramEnv.ts";
 import { sendMessage } from "../src/notify/telegram.ts";
 import { formatTest } from "../src/notify/format.ts";
-import { ensureCursor, newState, processPending, removeStatus, writeJsonAtomic } from "../src/notify/notifier.ts";
+import { carrySkips, ensureCursor, newState, processPending, writeJsonAtomic } from "../src/notify/notifier.ts";
 import { ALERTS_JSONL } from "../src/storage/paths.ts";
 
 export { processPending } from "../src/notify/notifier.ts";
@@ -81,15 +83,16 @@ async function main(): Promise<void> {
   process.on("uncaughtException", (e) => log(`uncaught exception: ${e.stack ?? e.message}`));
   process.on("unhandledRejection", (e) => log(`unhandled rejection: ${e instanceof Error ? e.stack ?? e.message : String(e)}`));
 
-  // failure counts live in this process: a status file left by a previous daemon would report a stale FAILED forever
-  removeStatus(P.statusPath);
+  // failure counts live in this process: a status file left by a previous daemon would report a stale FAILED forever;
+  // only a skip < 24 h old survives (as ok:true evidence, carried into this process's state)
+  const st = newState();
+  carrySkips(P.statusPath, st);
   const startedAt = new Date().toISOString();
   const beat = () => { try { writeJsonAtomic(P.statePath, { pid: process.pid, startedAt, beat: new Date().toISOString(), jsonl: P.jsonl }); } catch (e) { log(`heartbeat write failed: ${(e as Error).message}`); } };
   beat();
   const beatIv = setInterval(beat, BEAT_MS);
   log(`start pid ${process.pid} jsonl ${P.jsonl} cursor ${P.cursorPath}${values.once ? " (--once)" : ""}`);
 
-  const st = newState();
   try { ensureCursor({ jsonl: P.jsonl, cursorPath: P.cursorPath, log }, st); } catch (e) { log(`cursor init failed: ${(e as Error).message}`); }
 
   let env: TelegramEnv | null = null, envFailSince: string | null = null, envWarned = false;
@@ -97,7 +100,7 @@ async function main(): Promise<void> {
     try {
       env = loadTelegramEnv(); secrets = [env.token, env.chatId];
       if (env.warning && !envWarned) { envWarned = true; log(`warning: ${env.warning}`); }
-      if (envFailSince) { removeStatus(P.statusPath); log("telegram env loaded"); }
+      if (envFailSince) { carrySkips(P.statusPath, st); log("telegram env loaded"); }
       envFailSince = null; return true;
     } catch (e) {
       const msg = redact((e as Error).message, secrets);
