@@ -9,7 +9,9 @@
 #        $OUT/alerts-latest.md (default data/reports/, via outPath()) stays owned by run.sh) → log. Worst case 45+5 + 40+5 s + gate < 100 s.
 # Log:   $ALPHA_DIR/data/logs/fast-YYYYMMDD.log (ET date). Exit 0 = ran or deliberately skipped; 1 = a step failed;
 #        130/143 = interrupted by SIGINT/SIGTERM.
-# Test-only hook: ALPHA_GATE_NOW  ISO timestamp passed to scripts/schedule-gate.ts as `--now`.
+# Test-only hooks: ALPHA_GATE_NOW ISO timestamp passed to scripts/schedule-gate.ts as `--now`.
+#        ALPHA_FAST_POLL_CMD / ALPHA_FAST_ALERTS_CMD  when set, run `bash -c "$CMD"` instead of the fastPoll / alerts node
+#        step (same timeout, cwd and log handling; the alerts command gets the jsonl path as $1). test/fastShE2e.test.ts.
 #
 # Locks (why run.sh is never skipped because of a fast tick):
 #   data/run/fast.lock  (fd 6) held by fast.sh for its whole life. job.sh takes the same lock (waiting up to
@@ -68,14 +70,16 @@ failed=0
 
 # (d) Truth + due sources (one summary line)
 t1=$(ms)
-timeout -k 5 45 node "$here/src/cli/fastPoll.ts" --truth >"$tmp" 2>&1 &
+if [ -n "${ALPHA_FAST_POLL_CMD:-}" ]; then timeout -k 5 45 bash -c "$ALPHA_FAST_POLL_CMD" >"$tmp" 2>&1 &
+else timeout -k 5 45 node "$here/src/cli/fastPoll.ts" --truth >"$tmp" 2>&1 & fi
 cpid=$!; wait "$cpid"; rc=$?; cpid=""
 cut -c1-300 "$tmp" | sed "s/^/    | /" >>"$log"
 [ $rc -ne 0 ] && { say "fastPoll FAILED rc=$rc"; failed=1; }
 t2=$(ms)
 
 # (e) alerts → alerts.jsonl (stdout = markdown, discarded; stderr summary logged)
-timeout -k 5 40 node "$here/src/cli/alerts.ts" --jsonl "$journal/alerts.jsonl" >/dev/null 2>"$tmp" &
+if [ -n "${ALPHA_FAST_ALERTS_CMD:-}" ]; then timeout -k 5 40 bash -c "$ALPHA_FAST_ALERTS_CMD" fast-alerts "$journal/alerts.jsonl" >/dev/null 2>"$tmp" &
+else timeout -k 5 40 node "$here/src/cli/alerts.ts" --jsonl "$journal/alerts.jsonl" >/dev/null 2>"$tmp" & fi
 cpid=$!; wait "$cpid"; rc=$?; cpid=""
 tail -n 3 "$tmp" | cut -c1-300 | sed "s/^/    | /" >>"$log"
 [ $rc -ne 0 ] && { say "alerts FAILED rc=$rc"; failed=1; }

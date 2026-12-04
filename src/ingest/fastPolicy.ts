@@ -40,3 +40,23 @@ export function effectiveRatePerHour(s: Pick<Source, "id" | "kind">): number {
   const every = Math.ceil(minIntervalS(s) / FAST_TICK_S) * FAST_TICK_S;
   return 3600 / every;
 }
+
+export interface HostRate { host: string; perHour: number; ids: string[] }
+/**
+ * Per-host upper bound on fast-tick fetches per hour (docs/RUNTIME.md §11, test/hostRate.test.ts). Enabled, fast-eligible
+ * sources with an http(s) URL, grouped by URL hostname as is (no www. merging). Local files (no URL) cost nothing.
+ * `ratePerHour` overrides effectiveRatePerHour (e.g. the Truth official API, ≈2/h while it answers 403). Sorted by rate desc.
+ */
+export function hostRates(sources: Array<Pick<Source, "id" | "kind" | "url"> & { enabled?: boolean; ratePerHour?: number }>): HostRate[] {
+  const by = new Map<string, HostRate>();
+  for (const s of sources) {
+    if (s.enabled === false || !fastEligible(s)) continue;
+    let host: string;
+    try { const u = new URL(s.url); if (!/^https?:$/.test(u.protocol)) continue; host = u.hostname; } catch { continue; }
+    const r = by.get(host) ?? { host, perHour: 0, ids: [] };
+    r.perHour += s.ratePerHour ?? effectiveRatePerHour(s);
+    r.ids.push(s.id);
+    by.set(host, r);
+  }
+  return [...by.values()].sort((a, b) => b.perHour - a.perHour || a.host.localeCompare(b.host));
+}

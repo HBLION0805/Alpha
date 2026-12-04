@@ -187,6 +187,21 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 | `trump_truth`（读 `data/in/truth-trump.json`）、`trump_x`（读 `data/in/x-trump.json`） | 120 秒 | 本地文件，无网络请求。**X 只和 routine 写 `x-trump.json` 一样新**，box 自己抓不到 X |
 | `alpaca_benzinga` | — | 0：fast tick 不跑（24 小时 REST 回补太重），只在 `run.sh` 里 |
 
+**按主机汇总**（`hostRates()`，`test/hostRate.test.ts` 断言每个主机 fast tick ≤ 60 次/小时；按 URL 主机名原样分组，`www.` 不合并；`run.sh` 每源另加 2 次/小时不计入）：
+
+| 主机 | 源 | fast tick 请求/小时 |
+|---|---|---|
+| `feeds.bbci.co.uk` | `bbc_business` `bbc_world` | 60 |
+| `search.cnbc.com` | `cnbc_top` `cnbc_markets` | 60 |
+| `moxie.foxbusiness.com` | `foxbusiness` `foxbusiness_markets` | 60 |
+| `feeds.a.dj.com` | `wsj_markets` `wsj_world` | 60 |
+| `www.investing.com` | `investing_news` `investing_econ` | 40 |
+| `www.trumpstruth.org` | Truth 镜像（`--truth`） | 30 |
+| `www.cnn.com` `rss.nytimes.com` `www.theguardian.com` `www.france24.com` `www.aljazeera.com` `www.ms.now` `feeds.bloomberg.com` `www.federalreserve.gov` | 各一个 120 秒的源 | 各 30 |
+| `www.news.cn` | `xinhua_world` `xinhua_business` | 20 |
+| `www.barchart.com` `www.breitbart.com` `www.welt.de` `feed.theepochtimes.com` `english.news.cn` `www.globaltimes.cn` `apps.bea.gov` `www.sec.gov` | 各一个 300 秒的源 | 各 10 |
+| `truthsocial.com` | Truth 官方 API（`--truth`，403 期间） | ≈ 2（正常时 ≤ 30） |
+
 状态在 `data/run/fast-poll-state.json`（每个源 `nextAt`/`failStreak`/`lastStatus`，Truth 的 `officialSkipUntil`）。删掉它等于所有源下一次立即到期。
 
 Truth 请求用诚实的 UA（`src/ingest/rss.ts` 的 `USER_AGENT`，不冒充浏览器）。fast tick 的 Truth 步骤发条件请求：ETag/Last-Modified 存在 `data/run/truth-http-cache.json`（原子写），304 就沿用 `data/in/truth-trump.json` 里已有的帖子；304 但没有旧帖时记 `mirror: 304 without cached data` 并无条件重试一次。`run.sh` 里的 `npm run trump` 永远无条件请求。删掉缓存文件等于下一次无条件请求。
