@@ -46,7 +46,7 @@
 
 说明：
 - 仓库里原来就有的「收盘」是 `scripts/run.sh`（16:00–18:59 存 `…_close.md`，15:45–16:59 做纸面账 mark/expire、review）；没有单独的 close 模式。
-- `run.sh` 现在**只由调度程序**调用（`run-0730`、`poll`、`close`）。旧的聊天 routine `alpha-2`（每 30 分钟跑一次 `run.sh`）已被调度程序取代；**如果 DK 那边还留着它，必须停用**，否则 `run.sh` 会被触发两次（`run.sh` 自己的锁 `data/.run.lock` 让第二次变成空跑，但白白浪费资源，日志也会分散在两处）。`run.sh` 里**需要 MCP 的部分不会跑**（X 上川普帖 `data/in/x-trump.json`、Robinhood 期权报价 `data/in/rh-option-quotes.json`、期权链 `data/in/rh-chain/`）：脚本缺这些文件时自己降级（Truth Social 照抓，期权腿用 Black-Scholes 并标「估算」）。**把警报推送给用户**只有聊天 routine 能做，调度程序只把警报写进文件。
+- `run.sh` 现在**只由调度程序**调用（`run-0730`、`poll`、`close`）。旧的聊天 routine `alpha-2`（每 30 分钟跑一次 `run.sh`）已被调度程序取代；**如果 DK 那边还留着它，必须停用**，否则 `run.sh` 会被触发两次（`run.sh` 自己的锁 `data/.run.lock` 让第二次变成空跑，但白白浪费资源，日志也会分散在两处）。`run.sh` 里**需要 MCP 的部分不会跑**（X 上川普帖 `data/in/x-trump.json`、Robinhood 期权报价 `data/in/rh-option-quotes.json`、期权链 `data/in/rh-chain/`）：脚本缺这些文件时自己降级（Truth Social 照抓，期权腿用 Black-Scholes 并标「估算」）。**把警报推送给用户**由 box 上的 Telegram 通知器做（见 §11）；调度程序本身只把警报写进文件。
 - `run.sh` 发现上一次还没跑完（它的锁被占）时打印 `previous run still active` 并退出 0；`job.sh` 这时记 `SKIP run.sh: previous run still active`，不记 `done rc=0`。
 - `paper mark/expire` 是 `run.sh` 原有行为，会改 `data/journal/paper.json`。`job.sh` 在 15:45–17:00 的 `poll`/`close` 之前，只要账本内容和最新一份备份不同，就先备份到 `data/journal-backups/paper.json.sched-YYYYMMDD-HHMMSS`（先拷到同目录的临时名再改名；同一秒重跑加 `-1`、`-2` 后缀，绝不覆盖已有备份）。「最新一份」和清理都**按文件名排序**（不看 mtime），保留名字最新的 20 份。`job.sh` 对 `paper.json` 本身只读。
 - 数据缺失：`premarket`/`intraday`/`overnight` 输出「数据缺失:」或 flash 报价不满时，`job.sh` 等 20 秒重试**一次**；仍缺就保留缺失标注，不填数。
@@ -142,3 +142,66 @@ box 上没有任何能在 reset 后自动重启的机制，所以要靠 DK 那�
 C4 的日线缓存每个交易日都会过期一天，所以调度程序每个交易日 17:10 跑一次 `bars` 任务（`node src/cli/bars.ts --rebuild`，已新鲜的文件会跳过；有标的失败就重试一次，失败的标的会在日志里列出）。
 
 **已知风险（需要决定，不在本 PR 里改）：** `data/out/` 每次 reset 都会被清，QA C1 要看的 `data/out/briefs/` 归档也随之消失。要让证据跨 reset 保留，需要把归档（或整个输出目录）改到一个不会被清的名字，比如 `ALPHA_OUT_DIR=data/reports`；这会同时改 QA C1 的路径，所以交给 DK/HBL 决定。
+
+## 11. Telegram 低延迟推送
+
+新警报从「写进 `alerts.jsonl`」到「手机上收到」只靠 box 上的程序，不经过聊天 routine。
+
+### 架构
+
+```
+调度程序 ──每 2 分钟（奇数分钟）──► scripts/fast.sh ──► src/cli/fastPoll.ts --truth（只抓到期的源）
+                                                    └─► src/cli/alerts.ts --jsonl → data/journal/alerts.jsonl（只追加）
+                                                                                         │ fs.watch + 每 2 秒轮询
+scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──────────────────────────┘ ──► Telegram sendMessage
+```
+
+- `fast.sh`：工作日 07:01–19:59 ET 的**奇数分钟**（crontab `1-59/2 7-19 * * 1-5`），所以永远不会和 `run-0730`/`poll`/`close`（都在 :00/:30）同一分钟触发。闸门与 `poll` 相同（NYSE 交易日；周末、节假日记 `SKIP gate: …`）。日志 `data/logs/fast-YYYYMMDD.log`，每次一行 `done fast=<ms> alerts=<ms> total=<ms>`。`alerts.ts` **不带 `--out`**：`data/out/alerts-latest.md` 仍只由 `run.sh` 写。最坏耗时 45+5 + 40+5 秒 + 闸门，< 100 秒。
+- `run.sh`（每 30 分钟）照旧：全部源、简报、`alerts.ts --out … --jsonl …`。fast tick 只是让新闻更早进库、更早成为警报。
+
+### 锁：为什么 `run.sh` 永远不会因为 fast tick 被跳过
+
+| 锁 | 谁持有 | 说明 |
+|---|---|---|
+| `data/run/fast.lock` | `fast.sh` 整个生命周期；`job.sh` 在启动 `run.sh` 之前 | `job.sh` 对 `run-0730`/`poll`/`close` 先等 `fast.lock`（最多 `ALPHA_FAST_WAIT_S`，默认 120 秒；等超过 1 秒记 `waited N ms for fast.lock`；超时记 `fast.lock still held after …s; running run.sh anyway` 照跑）。`run.sh` 继承这个 fd，所以 `run.sh` 跑的时候 fast tick 记 `SKIP fast.lock held …` |
+| `data/.run.lock` | `run.sh`；`fast.sh` 只在拿到 `fast.lock` **之后**、非阻塞地拿 | 拿不到就记 `SKIP run.sh holds data/.run.lock` 退出 0 |
+| `data/run/telegram-notifier.lock` | 通知器守护进程整个生命周期（辅助 `flock` 子进程，同调度程序） | 「在不在跑」只看这个锁 |
+
+所以：fast tick 结束之前 `job.sh` 拿不到 `fast.lock`，`run.sh` 启动时 `.run.lock` 不可能被 fast tick 占着；`alerts.jsonl` 和 SQLite 只在 `.run.lock` 之下写，从不并发写。
+
+### fast tick 里的每个源（`sources.yaml` + `src/ingest/fastPolicy.ts`）
+
+每个源两次抓取间隔至少 `minIntervalS`；失败（403/429/5xx/超时）按 2 倍退避，最长 30 分钟；成功（200/304）清零。fast tick 每 120 秒一次，所以实际频率 = 3600 / ⌈间隔/120⌉×120。另外 `run.sh` 每 30 分钟还会抓全部源一次（+2 次/小时）。fast tick 只在 07:01–19:59 ET 交易日运行（390 次/天）。
+
+| 源（已启用） | 间隔 | fast tick 请求/小时 |
+|---|---|---|
+| `cnn_sitemap` `nyt_business` `guardian_economics` `bbc_business` `bbc_world` `france24_business` `aljazeera` `msnbc` `cnbc_top` `cnbc_markets` `foxbusiness` `foxbusiness_markets` `bloomberg_markets` `investing_news` `wsj_markets` `wsj_world` `fed_press` | 120 秒 | ≤ 30（RSS 带 ETag/Last-Modified，多数是 304） |
+| `bea` `sec_press` `investing_econ` `barchart` `breitbart_econ` `welt_wirtschaft` `epochtimes` `xinhua_world` `xinhua_china` `xinhua_business` `globaltimes`（`SLOW_SOURCES`） | 300 秒 | ≤ 10（300 秒向上取整到 360 秒） |
+| Truth Social（`--truth` 步骤，`src/cli/trump.ts` 同一逻辑，每请求 10 秒超时） | 120 秒 | 镜像 trumpstruth.org ≤ 30；官方 API 正常时 ≤ 30，**收到 403 后跳过 30 分钟**（只走镜像），即 403 期间约 2 次/小时 |
+| `trump_truth`（读 `data/in/truth-trump.json`）、`trump_x`（读 `data/in/x-trump.json`） | 120 秒 | 本地文件，无网络请求。**X 只和 routine 写 `x-trump.json` 一样新**，box 自己抓不到 X |
+| `alpaca_benzinga` | — | 0：fast tick 不跑（24 小时 REST 回补太重），只在 `run.sh` 里 |
+
+状态在 `data/run/fast-poll-state.json`（每个源 `nextAt`/`failStreak`/`lastStatus`，Truth 的 `officialSkipUntil`）。删掉它等于所有源下一次立即到期。
+
+### 通知器（`scripts/telegram-notifier.ts`）
+
+- **游标** `<journal>/telegram-push-cursor.json`（字节偏移 + 行号 + 最后一行 sha256）。第一次启动（或游标损坏）**从文件末尾开始，什么都不发**。只消费以 `\n` 结尾的完整行；半行等下次。每行所有分段都被 Telegram 接受后游标才前进，所以每条警报按顺序、恰好一次；文件被改写/截断时按 sha 找回上次那行之后继续，找不到就跳到末尾（不补发）。坏 JSON 行记日志跳过。
+- **消息格式**（纯文本，关闭链接预览，超过 4000 字自动分段并加 `(i/n)`）：`🚨 Alpha 警报`（升级时加 `（⬆️ 升级）`）、`分数 N（规则打分）`、标题、`主题（推断）`、`关注（推断）`、`来源（N）`、`首见 … · 最近 … · 写入 …`（ET）、原文/注（有才写）、链接列表。缺的字段写「数据缺失」，不猜。
+- **失败**：按 Telegram 的 `retry_after`，否则 2 秒起翻倍、最长 5 分钟重试。连续失败 3 次写 `data/run/telegram-status.json` `{ok:false, lastError, since, failures}`（已去掉 token/chat id），成功一次就删掉；守护进程启动时也会删掉上一个进程留下的旧文件。env 文件缺失/缺键时同样写 `ok:false`，每 60 秒重试。
+- **日志** `data/logs/telegram-YYYYMMDD.log`：每条发送的 `lag_at_ok`、`lag_detected_ok`、`lag_firstSeen_ok`；守护进程 stdout/stderr 在 `data/logs/telegram-daemon.out`。心跳 `data/run/telegram-notifier.json {pid, beat}` 每 5 秒。
+
+### 管理与看门狗
+
+- `scripts/notifier.sh --ensure | --stop | --restart | --test | --status`，和 `restore.sh` 同样的规则：只看锁判断在不在跑，心跳超过 300 秒才算冻住（停掉核实过的 pid 再起），pid 只有在 `/proc/<pid>/cmdline` 含 `telegram-notifier.ts` 时才会被杀，不用 `pkill`。
+- `restore.sh`（完整和 `--ensure`）在调度程序那一步之后**总是**再跑 `notifier.sh --ensure`（调度程序那步失败也跑），任一失败就退出 1。`--stop`/`--restart` 也一起停/重启通知器。看门狗输出里：`notifier up (pid …)` = 刚拉起；`notifier already running` = 正常，不用说话；`notifier FAILED: telegram env file missing (…)` 或 `telegram push FAILED: N consecutive failures since … ET: …` = **需要通知用户**（推送断了）。
+- `ALPHA_NOTIFIER=0`：`restore.sh` 完全跳过通知器（没有 Telegram env 的 box 用）。
+- **测试推送**：`bash scripts/restore.sh --telegram-test`（= `notifier.sh --test`）发一条以 `Alpha 测试消息` 开头的消息，打印 `telegram test ok (… ms)` 或去敏后的错误，退出码照传。不动游标，不需要守护进程。
+
+### 延迟预算（最坏情况）
+
+源发布 → 手机 ≈ **源自身的发布滞后**（RSS 更新、镜像同步、routine 写 `x-trump.json` 的间隔）+ **fast tick 间隔 2 分钟** + **该源的间隔**（120 秒的源被上一 tick 刚抓过时再等一轮；300 秒的源最多 6 分钟；退避中的源最多 30 分钟）+ fast tick 本身（通常几秒，最坏 < 100 秒）+ 通知器（fs.watch 约 50 ms，最坏 2 秒轮询）+ Telegram 发送（通常 < 1 秒）。另外警报本身有阈值和聚类效应：分数没过 `ALPHA_ALERT_THRESHOLD`（默认 60）的新闻，要等更多来源确认、分数升上来之后才成为警报（之后的升级也会推送）。run.sh 正在跑时 fast tick 跳过，这段时间退回到 30 分钟一次的节奏。
+
+### 密钥
+
+- 只放在仓库**外**的 env 文件：默认 `/workspace/alpha-secrets/telegram.env`（`TELEGRAM_BOT_TOKEN=…`、`TELEGRAM_CHAT_ID=…`），用 `ALPHA_TELEGRAM_ENV=<路径>` 覆盖。不要写进 crontab、仓库或日志。
+- 任何脚本都不打印它的内容；所有日志、状态文件和错误都经过去敏（token、chat id、`/bot<token>` 形式的 URL）。`ALPHA_TELEGRAM_API_BASE` 只给测试用（指向本地假服务器）。

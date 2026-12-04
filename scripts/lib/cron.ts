@@ -41,7 +41,8 @@ export function parseCrontab(text: string): Crontab {
     const command = line.replace(/^(\S+\s+){5}/, "");
     const dw = field(dow, 0, 7, "dow"); const dws = new Set([...dw.set].map((x) => x % 7));
     ct.jobs.push({
-      name: (/job\.sh\s+(\S+)/.exec(command)?.[1]) ?? `line${i + 1}`, line: i + 1,
+      // `job.sh <name>` → name; else `scripts/<name>.sh` → name (e.g. "fast"); else line<N>
+      name: (/job\.sh\s+(\S+)/.exec(command)?.[1]) ?? (/scripts\/([\w-]+)\.sh\b/.exec(command)?.[1]) ?? `line${i + 1}`, line: i + 1,
       minute: field(mi, 0, 59, "minute").set, hour: field(h, 0, 23, "hour").set,
       dom: field(dom, 1, 31, "dom").set, mon: field(mon, 1, 12, "month").set, dow: dws,
       domStar: field(dom, 1, 31, "dom").star, dowStar: dw.star, command,

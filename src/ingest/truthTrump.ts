@@ -56,9 +56,11 @@ export const curlFetch: Fetcher = (url, timeoutMs) => new Promise((res, rej) => 
 }));
 
 /** official API first, mirror fallback; never throws — failures land in `errors` with via "none" */
-export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date } = {}): Promise<TruthFile> {
+/** skipOfficial: go straight to the mirror (the fast tick skips the official API for 30 min after a 403) */
+export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date; skipOfficial?: boolean } = {}): Promise<TruthFile> {
   const f = opts.fetcher ?? curlFetch, t = opts.timeoutMs ?? 15_000, errors: string[] = [], fetchedAt = (opts.now ?? new Date()).toISOString();
-  try {
+  if (opts.skipOfficial) errors.push("official: skipped (recent 403)");
+  else try {
     const r = await f(TRUTH_API, t);
     if (r.status === 200) { const data = parseOfficialStatuses(JSON.parse(r.body)); if (data.length) return { source: "truth", fetchedAt, via: "official", errors, data }; errors.push("official: 0 statuses"); }
     else errors.push(`official: HTTP ${r.status}${/Just a moment/.test(r.body) ? " (Cloudflare challenge)" : ""}`);

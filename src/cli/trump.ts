@@ -23,9 +23,9 @@ export function readXPosts(path = X_FILE): { posts: TrumpPost[]; status: string 
   } catch (e) { return { posts: [], status: `x-trump.json 读取失败：${(e as Error).message.split("\n")[0]}` }; }
 }
 
-export async function runTrumpFetch(o: { fetcher?: Fetcher; truthPath?: string; xPath?: string; mergedPath?: string; now?: Date } = {}): Promise<{ truth: TruthFile; warning: string | null; merged: number; line: string }> {
+export async function runTrumpFetch(o: { fetcher?: Fetcher; truthPath?: string; xPath?: string; mergedPath?: string; now?: Date; skipOfficial?: boolean; timeoutMs?: number } = {}): Promise<{ truth: TruthFile; warning: string | null; merged: number; line: string }> {
   const truthPath = o.truthPath ?? TRUTH_FILE, mergedPath = o.mergedPath ?? MERGED_FILE;
-  const truth = await fetchTruth({ fetcher: o.fetcher, now: o.now });
+  const truth = await fetchTruth({ fetcher: o.fetcher, now: o.now, skipOfficial: o.skipOfficial, timeoutMs: o.timeoutMs });
   let warning: string | null = null, truthPosts = truth.data;
   if (truth.via === "none") {
     const old = existsSync(truthPath) ? (JSON.parse(readFileSync(truthPath, "utf8")) as TruthFile).data ?? [] : [];

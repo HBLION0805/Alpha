@@ -22,3 +22,7 @@ CRON_TZ=America/New_York
 0  9     * * 1-5  bash ${ALPHA_SRC:-.}/scripts/job.sh flash-0900
 # overnight, Sun–Thu 20:00 (job.sh skips when the next day is not a trading day)
 0  20    * * 0-4  bash ${ALPHA_SRC:-.}/scripts/job.sh overnight
+# fast tick for Telegram push (scripts/fast.sh; docs/RUNTIME.md "Telegram 低延迟推送"): every 2 min on ODD minutes
+# 07:01–19:59 ET, so it never shares a minute with run-0730/poll/close (all at :00/:30). fast.sh gates on the NYSE
+# calendar, skips while run.sh runs, and job.sh waits for it before run.sh.
+1-59/2 7-19 * * 1-5  bash ${ALPHA_SRC:-.}/scripts/fast.sh
