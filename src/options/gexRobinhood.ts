@@ -179,7 +179,7 @@ export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH =
       detail.push(x.ok ? `| ${s.label} | ${ex} | ${fmtB(x.net)} | ${flipTxt(x)} | ${cumTxt(x)} | ${wallTxt(x, x.callWall)} | ${wallTxt(x, x.putWall)} | ${x.contracts} |` : `| ${s.label} | ${ex} | 不可用（${x.error}） | — | — | — | — | — |`);
     }
     const e = t.excluded, cv = r.coverage;
-    detail.push("", `- 剔除：无报价 ${e.noQuote}，gamma 缺失 ${e.nullGamma}，OI 缺失 ${e.nullOi}，OI=0 ${e.zeroOi}，已过期 ${e.expired}，非计划到期 ${e.outsideExpiries}（不参与计算）；${cv ? `覆盖率 ${cv.quotedInWindow}/${cv.listedInWindow}（${Math.round(cv.ratio * 100)}%）` : "覆盖率 未知"}`);
+    detail.push("", `- 剔除：无报价 ${e.noQuote}，gamma 缺失 ${e.nullGamma}，OI 缺失 ${e.nullOi}，OI=0 ${e.zeroOi}，已过期 ${e.expired}，非计划到期 ${e.outsideExpiries}（不参与计算）；${cv ? `覆盖率 ${cv.quotedInWindow}/${cv.listedInWindow}（${Math.round(cv.ratio * 100)}%）` : "覆盖率 未知"}${cv?.futureQuoteTimes ? `；⚠️ 未来时间报价 ${cv.futureQuoteTimes}（未用于抓取时间）` : ""}`);
     if (c?.ok) {
       const diff: string[] = [];
       if (Math.sign(c.net) !== Math.sign(t.net)) diff.push(`净 GEX 符号（CBOE ${fmtB(c.net)} vs RH ${fmtB(t.net)}）`);
@@ -281,7 +281,7 @@ export function assembleRhSnapshot(o: AssembleOpts) {
   const expiries = o.expiries?.length ? [...new Set(o.expiries)].sort() : plan ? plan.expiries : [...new Set(quotedExp)].sort();
   const monthly = o.monthly !== undefined ? o.monthly : plan && plannedFrom === "chain" ? plan.monthly : (expiries.find(isMonthlyIn(new Set(chainExp.length ? chainExp : expiries))) ?? null);
   const lo = spot * (1 - w), hi = spot * (1 + w), exps = new Set(expiries);
-  const coverage = rhCoverage([...inst.values()], new Set(quoted.keys()), expiries, plannedFrom, lo, hi, !!o.pagingTruncated, futureQuoteTimes);
+  const coverage = rhCoverage([...inst.values()], new Set(quoted.keys()), expiries, plannedFrom, lo, hi, !!o.pagingTruncated, futureQuoteTimes, quoted.size);
   let outsideWindow = 0, outsideExpiries = 0;
   const kept = [...inst.values()].filter((i) => {
     if (quoted.has(i.id)) return true;
@@ -298,6 +298,26 @@ export function assembleRhSnapshot(o: AssembleOpts) {
 }
 export type RhSnapshot = ReturnType<typeof assembleRhSnapshot>;
 
+const CAP = 8;
+const capList = (ks: number[]) => `${ks.slice(0, CAP).join("、")}${ks.length > CAP ? ` 等 ${ks.length} 个` : ""}`;
+/**
+ * Strikes missing from the MIDDLE of a sorted, distinct in-window ladder. step = the most common spacing (ties → smaller). A gap is a
+ * hole only when it is > 2×step AND > 2× each neighbouring gap, so a legitimate change of spacing ($1 → $5 further out) is not flagged,
+ * while a skipped instrument page (…1,1,[10],1,1…) is. Returns the expected strikes inside each hole (a+step, a+2·step, … < b).
+ */
+export function ladderHoles(ks: number[]): number[] {
+  if (ks.length < 3) return [];
+  const d = ks.slice(1).map((k, i) => +(k - ks[i]!).toFixed(4)), cnt = new Map<number, number>();
+  for (const x of d) cnt.set(x, (cnt.get(x) ?? 0) + 1);
+  const step = [...cnt].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]![0], out: number[] = [];
+  if (!(step > 0)) return [];
+  d.forEach((g, i) => {
+    const nb = [d[i - 1], d[i + 1]].filter((x): x is number => x != null);
+    if (!(g > 2 * step + 1e-9) || !nb.every((n) => g > 2 * n + 1e-9)) return;
+    for (let k = +(ks[i]! + step).toFixed(4); k < ks[i + 1]! - 1e-9; k = +(k + step).toFixed(4)) out.push(k);
+  });
+  return out;
+}
 const isActive = (i: Inst) => i.state == null || i.state === "active";
 const edgeMiss = (e: string, t: string, ks: number[], lo: number, hi: number): string | null => {
   const f = (x: number) => +x.toFixed(2), miss = [...(ks.some((k) => k <= lo) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi) ? [] : [["上沿", f(hi)]])];
@@ -322,8 +342,10 @@ export function rhListingGaps(all: Inst[], planned: string[], lo: number, hi: nu
  * subset of those that have a quote. Quotes outside the band or the planned expiries (e.g. QQQ 2026-12-04: 6 quotes at K=625 just
  * below lo=625.30, fetched with an earlier spot) count on neither side, so the ratio never exceeds 100%.
  */
-export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], plannedFrom: RhCoverage["plannedFrom"], lo: number, hi: number, pagingTruncated: boolean, futureQuoteTimes: number): RhCoverage {
+export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], plannedFrom: RhCoverage["plannedFrom"], lo: number, hi: number, pagingTruncated: boolean, futureQuoteTimes: number, quoteCount = 0): RhCoverage {
   const reasons: string[] = [], perExpiry: RhCoverage["perExpiry"] = {}, missingExpiries: string[] = [];
+  // first, so the brief's ⚠️ row (first 3 reasons) always shows it: no quote time could be used → fetchedAt fell back to assembly time
+  if (quoteCount > 0 && futureQuoteTimes >= quoteCount) reasons.push(`全部 ${quoteCount} 个报价的 updated_at 都在未来（检查时钟），抓取时间改用组装时间`);
   if (!planned.length) reasons.push("无计划到期");
   if (plannedFrom === "quoted") reasons.push("无 chain 页，到期计划未核对");
   if (pagingTruncated) reasons.push("instrument 翻页在 maxPages 处停止");
@@ -340,6 +362,12 @@ export function rhCoverage(all: Inst[], quoted: Set<string>, planned: string[], 
       const miss = edgeMiss(e, t, ks, lo, hi);
       if (miss) reasons.push(miss);
       for (const k of new Set(inW.length ? [Math.min(...inW), Math.max(...inW)] : [])) if (!qk.includes(k)) reasons.push(`${e} ${t} 窗口边缘行权价 ${k} 无报价`);
+      const ladder = [...new Set(inW)].sort((a, b) => a - b), mid = ladder.slice(1, -1).filter((k) => !qk.includes(k));
+      if (mid.length) reasons.push(`${e} ${t} 窗口中间 ${mid.length} 个行权价无报价：${capList(mid)}`);
+      // judge spacing on the FULL listed ladder (incl. strikes just outside the band) so a spacing change at the band edge (NVDA weekly
+      // 150 → 152.5 → 155) is not mistaken for a hole; only holes inside [lo, hi] are reported
+      const holes = ladderHoles([...new Set(ks)].sort((a, b) => a - b)).filter((k) => k >= lo && k <= hi);
+      if (holes.length) reasons.push(`${e} ${t} 行权价梯子中间缺档（未列出）：${capList(holes)}`);
     }
     if (!pe.calls && !pe.puts) missingExpiries.push(e);
   }
