@@ -8,7 +8,7 @@ import { Store } from "../store.ts";
 import { parseChain, type Chain } from "../options/chain.ts";
 import { loadUniverse } from "../macro/universe.ts";
 import { buildVolumeReport, volumeAlarmItems, type Bar } from "../macro/volume.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({ options: { out: { type: "string", default: outPath("volume-latest.md") }, "no-alarms": { type: "boolean" }, in: { type: "string", default: "data/in" } } });
 const now = new Date();
@@ -29,8 +29,7 @@ if (existsSync(values.in)) for (const f of readdirSync(values.in).filter((x) => 
 }
 const res = buildVolumeReport({ now, bars, chains, failed });
 if (!values["no-alarms"] && res.strong.length) { const st = new Store(process.env.ALPHA_DB ?? "data/alpha-news.sqlite"); st.insert(volumeAlarmItems(res.strong, now), { stance: "center", tier: 2 }, now); st.close(); }
-mkdirSync(dirname(values.out), { recursive: true });
 const jsonPath = values.out.replace(/\.md$/, "") + ".json"; // chain freshness (stale / asOfDate / droppedExpired) for machines
-for (const [p, body] of [[values.out, res.md], [jsonPath, JSON.stringify({ generatedAt: now.toISOString(), chains: res.chains, strong: res.strong, failed: res.failed }, null, 2) + "\n"]] as const) { writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); }
+for (const [p, body] of [[values.out, res.md], [jsonPath, JSON.stringify({ generatedAt: now.toISOString(), chains: res.chains, strong: res.strong, failed: res.failed }, null, 2) + "\n"]] as const) writeAtomic(p, body);
 process.stdout.write(res.md + "\n");
 console.error(`[volume] ${symbols.length} symbols, ${chains.length} chains (${res.chains.filter((c) => c.stale).length} 过时), ${res.strong.length} strong anomalies, ${Object.keys(failed).length} failed → ${values.out}`);

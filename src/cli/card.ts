@@ -24,7 +24,7 @@ import { defaultCapital } from "../config.ts";
 import { loadEarningsBook, nextEarnings } from "../options/earningsStore.ts";
 import { loadFedSpeakers } from "../ingest/fedSpeakers.ts";
 import { SECTOR_OF, BROAD_ETFS } from "../options/shortside.ts";
-import { cardRel, journalPath, outPath, writeAtomic } from "../storage/paths.ts";
+import { cardRel, journalPath, outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
 import { dirname } from "node:path";
 
 const { values } = parseArgs({ options: { sym: { type: "string" }, dir: { type: "string" }, structure: { type: "string" }, legs: { type: "string" }, exp: { type: "string" },
@@ -52,7 +52,7 @@ const [spyBars, sectorBars] = dir === "bear" ? await Promise.all([sym === "SPY" 
 const stockLong = dir === "bull" && STOCK_LONG_RE.test(values.structure ?? "");
 const ndxBars = stockLong ? await yahooDaily("^NDX", 300).catch(() => []) : [];
 const spot = (raw.json as { data?: { current_price?: number } } | null)?.data?.current_price ?? bars.at(-1)?.c ?? null;
-const briefF = outPath("brief-latest.json"), brief = existsSync(briefF) ? JSON.parse(readFileSync(briefF, "utf8")) : null;
+const briefF = readOutPath("brief-latest.json"), brief = existsSync(briefF) ? JSON.parse(readFileSync(briefF, "utf8")) : null;
 const calF = `calendar/releases-${now.getFullYear()}.json`;
 const calendar = withOpex(existsSync(calF) ? JSON.parse(readFileSync(calF, "utf8")).events ?? [] : [], now.getFullYear());
 const earnings = existsSync("data/in/earnings.json") ? parseEarnings(JSON.parse(readFileSync("data/in/earnings.json", "utf8"))) : null;
@@ -76,7 +76,7 @@ const cardJson = JSON.stringify({ ...card, orderBlock: "reason" in ob ? null : o
 const kept = journalPath(cardRel(card.id, "md"));
 writeAtomic(kept, md + "\n"); writeAtomic(journalPath(cardRel(card.id, "json")), cardJson);
 const out = values.out ?? outPath(`card-${sym}.md`);
-mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, md + "\n"); writeFileSync(out.replace(/\.md$/, ".json"), cardJson);
+writeAtomic(out, md + "\n"); writeAtomic(out.replace(/\.md$/, ".json"), cardJson);
 if (values.save) {
   // saving reserves the card's max loss against today's new-risk cap until it is opened (paper open --card) or the day ends
   const p = pcF, pc = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : { cards: [] };

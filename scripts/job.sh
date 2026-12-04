@@ -22,9 +22,9 @@ if ! node_ge24; then
   done
 fi
 mkdir -p data/logs data/run
-# regenerable output dir (src/storage/paths.ts): one-time copy of a leftover data/out → data/reports, then create it
-node "$here/scripts/migrate-out-dir.ts" || echo "job.sh: data/out → data/reports copy failed" >&2
-mkdir -p "${ALPHA_OUT_DIR:-data/reports}"
+# regenerable output dir: migrate leftover data/out, mkdir dest only after success / dest exists / ALPHA_OUT_DIR is set
+. "$here/scripts/ensure-out-dir.sh"
+ensure_out_dir "$here" || true
 log="data/logs/job-$(date +%Y%m%d).log"
 say() { printf '%s [%s] %s\n' "$(date '+%F %T %Z')" "$job" "$*" >>"$log"; }
 # temp files (command output, backup copy) are removed on every exit path; a signal also stops the running command

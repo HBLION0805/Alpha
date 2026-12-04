@@ -8,7 +8,7 @@ import { dirname } from "node:path";
 import { parseFredCsv, type Obs } from "./fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { USER_AGENT } from "../ingest/rss.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 export const LIQ = {
   dangerSofrIorbPp: 0.10,   // SOFR − IORB above +0.10pp = repo stress (Howell fig3: late-2025 spike)
@@ -149,6 +149,6 @@ export async function fetchLiquidity(o: FetchOpts): Promise<{ data: LiqData; met
     if (c) { data[id] = c.obs; meta.source[id] = `${c.source}（抓取失败，用缓存 ${c.fetchedAt.slice(0, 16)}Z）`; }
     else meta.errors[id] = errs.join("; ").slice(0, 120);
   }));
-  if (dirty) { mkdirSync(dirname(cachePath), { recursive: true }); writeFileSync(cachePath + ".tmp", JSON.stringify(cache) + "\n"); renameSync(cachePath + ".tmp", cachePath); }
+  if (dirty) writeAtomic(cachePath, JSON.stringify(cache) + "\n");
   return { data, meta };
 }

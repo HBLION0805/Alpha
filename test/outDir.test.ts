@@ -1,16 +1,19 @@
-import { test, beforeEach, afterEach } from "node:test";
+import { test, beforeEach, afterEach, describe } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFileSync } from "node:child_process";
-import { migrateLegacyOutDir, outDir, outPath } from "../src/storage/paths.ts";
+import { execFile, execFileSync } from "node:child_process";
+import { promisify } from "node:util";
+import { migrateLegacyOutDir, outDir, outPath, writeAtomic, ensureOutMigrated, readOutPath, resetOutMigrationForTests } from "../src/storage/paths.ts";
+const execFileAsync = promisify(execFile);
 
 const REPO = new URL("..", import.meta.url).pathname;
 const env0 = process.env.ALPHA_OUT_DIR, cwd0 = process.cwd();
 let root = "";
-beforeEach(() => { root = mkdtempSync(join(tmpdir(), "alpha-outdir-")); delete process.env.ALPHA_OUT_DIR; });
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), "alpha-outdir-")); delete process.env.ALPHA_OUT_DIR; resetOutMigrationForTests(); });
 afterEach(() => {
+  try { chmodSync(join(root, "data"), 0o755); } catch { /* root may already be gone */ }
   process.chdir(cwd0); rmSync(root, { recursive: true, force: true });
   if (env0 == null) delete process.env.ALPHA_OUT_DIR; else process.env.ALPHA_OUT_DIR = env0;
 });
@@ -22,6 +25,8 @@ const legacy = () => {
   const old = new Date("2026-12-04T12:30:00Z"); utimesSync(join(root, "data/out", BRIEF), old, old);
 };
 const tree = (d: string): string[] => readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(d.length + 1)).sort();
+
+describe("outDir", { concurrency: 1 }, () => {
 
 test("outDir: default data/reports (ALPHA_OUT_DIR unset)", () => {
   assert.equal(outDir(), "data/reports");
@@ -96,10 +101,143 @@ test("scripts/migrate-out-dir.ts: copies in the cwd once and says so; then silen
 
 test("no hard-coded data/out defaults left in CLIs / src / run.sh (use outPath / outDir / $OUT)", () => {
   const code = (p: string) => readFileSync(join(REPO, p), "utf8").replace(/^\s*(\*|\/\*\*|\/\/).*$/gm, "");
-  const files = ["src/cli", "src/macro", "src/monitor", "src/options", "src/shadow", "src/flash"].flatMap((d) =>
+  const files = ["src/cli", "src/macro", "src/monitor", "src/options", "src/shadow", "src/flash", "src/storage"].flatMap((d) =>
     readdirSync(join(REPO, d)).filter((f) => f.endsWith(".ts")).map((f) => `${d}/${f}`));
-  for (const f of files) assert.doesNotMatch(code(f), /["'`]data\/out\b/, f);
+  files.push("src/digest.ts");
+  for (const f of files) {
+    const src = code(f).replace(/export const LEGACY_OUT_DIR = "data\/out";/, "");
+    assert.doesNotMatch(src, /["'`]data\/out\b/, f);
+  }
   const sh = (p: string) => readFileSync(join(REPO, p), "utf8").split("\n").filter((l) => !/^\s*#/.test(l) && !/migrate-out-dir/.test(l)).join("\n");
   for (const f of ["scripts/run.sh", "scripts/job.sh", "scripts/restore.sh"]) assert.doesNotMatch(sh(f), /data\/out\b/, f);
   assert.match(sh("scripts/run.sh"), /OUT="\$\{ALPHA_OUT_DIR:-data\/reports\}"/);
+});
+
+
+test("migrateLegacyOutDir: sweeps leftover data/reports.migrating-* temps, then copies", () => {
+  legacy();
+  const orphanDir = join(root, "data/reports.migrating-1"), orphanFile = join(root, "data/reports.migrating-99999");
+  mkdirSync(join(orphanDir, "junk"), { recursive: true }); writeFileSync(join(orphanDir, "junk/x"), "stale");
+  writeFileSync(orphanFile, "stale file");
+  assert.equal(migrateLegacyOutDir(root).copied, true);
+  const names = readdirSync(join(root, "data"));
+  assert.ok(!names.some((n) => n.includes("migrating")), names.join(","));
+  assert.ok(existsSync(join(root, "data/reports", BRIEF)));
+});
+
+test("migrateLegacyOutDir: sweeps leftover temps even when dest already exists (no copy)", () => {
+  legacy(); mkdirSync(join(root, "data/reports"));
+  writeFileSync(join(root, "data/reports.migrating-7"), "stale");
+  assert.deepEqual(migrateLegacyOutDir(root), { copied: false });
+  assert.ok(!existsSync(join(root, "data/reports.migrating-7")));
+  assert.deepEqual(readdirSync(join(root, "data/reports")), []);
+});
+
+test("migrateLegacyOutDir: concurrent callers — exactly one copy, dest complete, no temps left", async () => {
+  legacy();
+  const env = { ...process.env }; delete env.ALPHA_OUT_DIR;
+  const src = `import { migrateLegacyOutDir } from ${JSON.stringify(join(REPO, "src/storage/paths.ts"))};
+process.stdout.write(JSON.stringify(migrateLegacyOutDir(${JSON.stringify(root)})));`;
+  const run = () => execFileAsync(process.execPath, ["--input-type=module", "-e", src], { cwd: root, env, encoding: "utf8" });
+  const [a, b] = await Promise.all([run(), run()]);
+  const ra = JSON.parse(a.stdout), rb = JSON.parse(b.stdout);
+  assert.equal([ra.copied, rb.copied].filter(Boolean).length, 1, `${a.stdout} | ${b.stdout}`);
+  assert.ok(existsSync(join(root, "data/reports", BRIEF)));
+  assert.equal(readFileSync(join(root, "data/reports", BRIEF), "utf8"), "# premarket 12-04\n");
+  assert.ok(existsSync(join(root, "data/out", BRIEF)), "source left in place");
+  assert.ok(!readdirSync(join(root, "data")).some((n) => n.includes("migrating")));
+});
+
+test("writeAtomic: migrates leftover data/out once before creating dest", () => {
+  legacy(); process.chdir(root);
+  writeAtomic(outPath("fresh.md"), "new\n");
+  assert.ok(existsSync(join(root, "data/reports", BRIEF)), "archive copied before the write");
+  assert.equal(readFileSync(join(root, "data/reports/fresh.md"), "utf8"), "new\n");
+  assert.ok(existsSync(join(root, "data/out", BRIEF)), "copy, not move");
+});
+
+test("writeAtomic / ensureOutMigrated: a failed migrate does not create dest, so a retry still copies", () => {
+  legacy(); process.chdir(root);
+  chmodSync(join(root, "data"), 0o555);
+  resetOutMigrationForTests();
+  assert.throws(() => writeAtomic(outPath("fresh.md"), "new\n"));
+  chmodSync(join(root, "data"), 0o755);
+  assert.ok(!existsSync(join(root, "data/reports")), "dest must stay absent after a failed migrate");
+  resetOutMigrationForTests();
+  writeAtomic(outPath("fresh.md"), "new\n");
+  assert.ok(existsSync(join(root, "data/reports", BRIEF)) && existsSync(join(root, "data/reports/fresh.md")));
+});
+
+test("ensureOutMigrated is once per process (second call does not re-copy)", () => {
+  legacy(); process.chdir(root);
+  const first = ensureOutMigrated();
+  assert.equal(first.copied, true);
+  writeFileSync(join(root, "data/out/brief-latest.md"), "# changed\n");
+  assert.deepEqual(ensureOutMigrated(), first, "cached first result; does not re-copy");
+  assert.equal(readFileSync(join(root, "data/reports/brief-latest.md"), "utf8"), "# latest\n");
+});
+
+test("readOutPath: migrates then returns the dest path", () => {
+  legacy(); process.chdir(root);
+  const p = readOutPath(BRIEF);
+  assert.equal(p, join("data/reports", BRIEF));
+  assert.equal(readFileSync(p, "utf8"), "# premarket 12-04\n");
+});
+
+test("readOutPath: falls back to data/out when dest was never created (migrate failed)", () => {
+  legacy(); process.chdir(root);
+  chmodSync(join(root, "data"), 0o555);
+  resetOutMigrationForTests();
+  const p = readOutPath(BRIEF);
+  chmodSync(join(root, "data"), 0o755);
+  assert.equal(p, join("data/out", BRIEF));
+  assert.ok(!existsSync(join(root, "data/reports")));
+  assert.equal(readFileSync(p, "utf8"), "# premarket 12-04\n");
+});
+
+test("ensure-out-dir.sh: non-zero migrator with no dest does not mkdir; a retry still copies", () => {
+  legacy();
+  mkdirSync(join(root, "scripts"), { recursive: true });
+  writeFileSync(join(root, "scripts/ensure-out-dir.sh"), readFileSync(join(REPO, "scripts/ensure-out-dir.sh"), "utf8"));
+  writeFileSync(join(root, "scripts/migrate-out-dir.ts"), "process.exit(1);\n");
+  const env = { ...process.env }; delete env.ALPHA_OUT_DIR;
+  const bash = (cmd: string) => execFileSync("bash", ["-c", cmd], { cwd: root, env, encoding: "utf8" });
+  let failed = "";
+  try { bash("set -uo pipefail; . scripts/ensure-out-dir.sh; ensure_out_dir ."); } catch (e) {
+    const err = e as { stderr?: string; status?: number };
+    failed = err.stderr ?? "";
+    assert.equal(err.status, 1);
+  }
+  assert.match(failed, /legacy out-dir copy failed; not creating data\/reports/);
+  assert.ok(!existsSync(join(root, "data/reports")), "shell must not create the dest after a failed migrate");
+  // retry with the real migrator (lives in the repo; cwd is the temp root so the copy happens here)
+  const out = bash(`set -uo pipefail; . scripts/ensure-out-dir.sh; ensure_out_dir ${JSON.stringify(REPO)}`);
+  assert.match(out, /\[out-dir\] copied /);
+  assert.ok(existsSync(join(root, "data/reports", BRIEF)));
+  assert.ok(existsSync(join(root, "data/out", BRIEF)), "copy, not move");
+});
+
+test("ensure-out-dir.sh: failed migrator still mkdirs when dest exists or ALPHA_OUT_DIR is set", () => {
+  mkdirSync(join(root, "scripts"), { recursive: true });
+  writeFileSync(join(root, "scripts/ensure-out-dir.sh"), readFileSync(join(REPO, "scripts/ensure-out-dir.sh"), "utf8"));
+  writeFileSync(join(root, "scripts/migrate-out-dir.ts"), "process.exit(1);\n");
+  mkdirSync(join(root, "data/reports"), { recursive: true });
+  const env = { ...process.env }; delete env.ALPHA_OUT_DIR;
+  execFileSync("bash", ["-c", "set -uo pipefail; . scripts/ensure-out-dir.sh; ensure_out_dir ."], { cwd: root, env, encoding: "utf8" });
+  assert.ok(existsSync(join(root, "data/reports")));
+  rmSync(join(root, "data/reports"), { recursive: true, force: true });
+  execFileSync("bash", ["-c", "set -uo pipefail; . scripts/ensure-out-dir.sh; ensure_out_dir ."], { cwd: root, env: { ...env, ALPHA_OUT_DIR: "custom-out" }, encoding: "utf8" });
+  assert.ok(existsSync(join(root, "custom-out")));
+  assert.ok(!existsSync(join(root, "data/reports")));
+});
+
+test("run.sh / job.sh / restore.sh mkdir the default dest only through ensure_out_dir", () => {
+  for (const f of ["scripts/run.sh", "scripts/job.sh", "scripts/restore.sh"]) {
+    const sh = readFileSync(join(REPO, f), "utf8").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+    assert.match(sh, /\. .*ensure-out-dir\.sh/, f);
+    assert.match(sh, /ensure_out_dir /, f);
+    assert.doesNotMatch(sh, /mkdir -p "\$\{ALPHA_OUT_DIR:-data\/reports\}"/, f);
+    assert.doesNotMatch(sh, /mkdir -p "\$OUT"/, f);
+  }
+});
 });

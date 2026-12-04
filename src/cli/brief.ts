@@ -53,7 +53,7 @@ import { OFFLINE_OIL_NOTE, type OilId } from "../macro/oilContract.ts";
 import { frontLevel, futSameChange, futNote, contractSeries, mergeFrontState, isFutures, parseContract, OFFLINE_FUT_NOTE, type FrontState, type SameContract } from "../macro/futContract.ts";
 import { briefArchivePath } from "../macro/briefArchive.ts";
 import { paperGate, renderGate } from "../macro/paperGate.ts";
-import { journalPath, outPath } from "../storage/paths.ts";
+import { journalPath, outPath, readOutPath, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
 import { savePlanDay } from "../storage/plans.ts";
 import { FW_EXTRA_SERIES, type VolBar } from "../macro/fixedWatchlist.ts";
 import { assembleBriefWatch } from "../macro/briefWatch.ts";
@@ -94,7 +94,8 @@ const ranked = rank(clusterItems(items), now);
 const recent = ranked.filter((r) => Date.parse(r.cluster.lastSeen) >= now.getTime() - 12 * 3600_000);
 // 3) parts
 const macro = buildMacroReport(store.db, recent, calendar, now);
-const vPath = outPath("volume-latest.md");
+ensureOutMigrated();
+const vPath = readOutPath("volume-latest.md");
 const volumeLines = existsSync(vPath) && now.getTime() - statSync(vPath).mtimeMs < 20 * 3600_000 ? readFileSync(vPath, "utf8").split("\n").filter((l) => /^- (🚨|⚠️|•)/.test(l) || /Put\/Call/.test(l)).slice(0, 12) : null;
 const fedR = await loadFedSpeakers({ offline: values.offline ?? false, now });
 const fedLines = fedR.data ? renderFedSpeakers(fedR.data.speeches, fedR.data.blackouts, now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }), 14, fedR.status, fedR.data.coverage) : [`- 不可用：${fedR.status}`];
@@ -103,7 +104,7 @@ const fedLines = fedR.data ? renderFedSpeakers(fedR.data.speeches, fedR.data.bla
 // 期货同合约涨跌 (src/macro/futContract.ts; docs/FUTURES_SAME_CONTRACT.md): for EVERY Yahoo =F series in the brief (premarket,
 // dead-cat, mentor levels) the front contract = underlyingSymbol of the continuous quote; 1d = that contract's price ÷ ITS previous
 // close. Never the continuous daily bars (they splice contracts on roll days → fake moves / alarms). Oil (WTI/BRENT) is one client.
-const futStatePath = outPath("futures-front.json"), legacyOilState = outPath("oil-front.json");
+const futStatePath = readOutPath("futures-front.json"), legacyOilState = readOutPath("oil-front.json");
 const readJson = (f: string) => { try { return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) as FrontState : null; } catch { return null; } };
 const firstFutRun = !values.offline && !existsSync(futStatePath); // first run after the same-contract merge
 let futState: FrontState = mergeFrontState(readJson(futStatePath), readJson(legacyOilState));
@@ -154,7 +155,7 @@ const earningsWeekLines = renderEarningsWeek(loadEarningsWeeks(new URL("../../kn
 // ZT=F (2Y T-note futures) live quote → direction hint under the FRED 2Y line only (never a yield number, never replaces FRED); failure → omitted
 const qZt = values.offline ? null : await yahooQuote("ZT=F").catch((e) => { failed["live ZT=F"] = (e as Error).message; return null; });
 const pm = buildPremarket({ oilFront, brentFront, oilSame: values.offline ? undefined : oilSame, oilNotes, futNotes: futRollLines, fedLines, earningsWeekLines, now, data, failed, calendar, earnings, headlines: recent.slice(0, 6).map((r) => `${r.score} · ${r.headline}`), regimeLabel: macro.regime.label, volumeLines, zt: qZt });
-const scPath = outPath("scenarios-latest.json");
+const scPath = readOutPath("scenarios-latest.json");
 const previousLeader: ScenarioId | null = existsSync(scPath) ? ((JSON.parse(readFileSync(scPath, "utf8")) as { leader?: ScenarioId | null }).leader ?? null) : null;
 const sc = buildScenarios({ adjusted: futAdj, incomplete: futIncomplete, suppressChange: firstFutRun ? "首次同合约运行：期货历史按回溯调整比例整体移动，并非真实行情变化（只此一次）" : null, now, data, calendar, headlines: ranked.slice(0, 40).map((r) => r.headline), earningsCount: earnings?.length ?? null, regimeLabel: macro.regime.label, previousLeader });
 let levelsMd: string | null = null;
@@ -200,7 +201,7 @@ const planOut = [...plan.qualified, ...(gateItem && !plan.qualified.some((c) => 
 const gateIdLine = gateItem ? [`- 闸门卡 plan-id：\`${planId(now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }), gateItem)}\`（\`npm run paper -- open --plan-id …\` 默认记为正式单，计入 30 笔）`, ""] : [];
 const planIdLines = plan.qualified.map((c) => `- plan-id：\`${planId(now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }), c)}\`（paper open --plan-id）`);
 // 导师提醒: previous regime (macro-latest.json is overwritten below), paper ledger, official FOMC/CPI/NFP + flagged events
-const prevMacroF = outPath("macro-latest.json"), previousRegime = existsSync(prevMacroF) ? (JSON.parse(readFileSync(prevMacroF, "utf8")) as { regime?: { label?: string } }).regime?.label ?? null : null;
+const prevMacroF = readOutPath("macro-latest.json"), previousRegime = existsSync(prevMacroF) ? (JSON.parse(readFileSync(prevMacroF, "utf8")) as { regime?: { label?: string } }).regime?.label ?? null : null;
 const pj = existsSync(paperF) ? JSON.parse(readFileSync(paperF, "utf8")) : { capital: defaultCapital(), entries: [] };
 // 流动性观察 (weekly Howell framework; flag only). Per-series timeout + 6h cache; any failure → 数据不可用, never fabricated
 let liquidityLines: string[] | undefined, liq: ReturnType<typeof liquidityWatch> | null = null;
@@ -249,7 +250,7 @@ if (!values["no-alarms"]) {
   if (sc.changed) store.insert(scenarioAlarmItems(sc, previousLeader, now), { stance: "center", tier: 1 }, now);
 }
 store.close();
-const write = (p: string, body: string) => { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); };
+const write = writeAtomic;
 write(values.out, res.md);
 // dated archive of the premarket (07:00–09:29 ET) / close (16:00–18:59 ET) brief; brief-latest.md is still the one to send
 const archive = briefArchivePath(now, dirname(values.out)); if (archive) write(archive, res.md);

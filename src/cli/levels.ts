@@ -8,6 +8,7 @@ import { basename, dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_LEVELS, computeLevels, parseBars, renderLevels, referenceLevels, renderReferenceLevels } from "../levels.ts";
 import { loadDailyBars } from "../adapters/bars.ts";
+import { writeAtomic } from "../storage/paths.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { symbol: { type: "string" }, json: { type: "boolean" }, k: { type: "string" }, tol: { type: "string" }, tickers: { type: "string" }, in: { type: "string", default: "data/in" }, out: { type: "string" } } });
 if (values.tickers) {
@@ -19,7 +20,7 @@ if (values.tickers) {
     } catch (e) { parts.push(`## ${t}\n- ❌ ${(e as Error).message}\n`); }
   }
   const md = parts.join("\n");
-  if (values.out) { mkdirSync(dirname(values.out), { recursive: true }); writeFileSync(values.out + ".tmp", md); renameSync(values.out + ".tmp", values.out); }
+  if (values.out) writeAtomic(values.out, md);
   process.stdout.write(md);
 } else {
   const file = positionals[0];

@@ -4,12 +4,13 @@
  * data/journal). Regenerable output (+ "latest" copies, the brief archive briefs/) lives under outDir() (env ALPHA_OUT_DIR).
  * The old default data/out was wiped on every box reset ("out" is a reserved directory name: 2026-10-30 and ongoing),
  * so the default is now data/reports, which survives a reset. migrateLegacyOutDir() copies a leftover data/out once into
- * data/reports (only when ALPHA_OUT_DIR is unset and data/reports does not exist yet); scripts/run.sh, job.sh and
- * restore.sh call it via scripts/migrate-out-dir.ts. Readers of persistent artifacts use readPath(): journal first, then
- * the out-dir copy. One-time journal copy: npm run migrate:journal.
+ * data/reports (only when ALPHA_OUT_DIR is unset and data/reports does not exist yet). scripts/run.sh, job.sh and
+ * restore.sh call it via scripts/migrate-out-dir.ts; writeAtomic / ensureOutMigrated() also call it once per process so a
+ * CLI that writes before the shell migrator cannot create an empty data/reports and skip the copy. Readers of persistent
+ * artifacts use readPath(): journal first, then the out-dir copy. One-time journal copy: npm run migrate:journal.
  */
-import { appendFileSync, cpSync, existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 export const journalDir = () => process.env.ALPHA_JOURNAL_DIR || "data/journal";
 export const DEFAULT_OUT_DIR = "data/reports";
@@ -24,16 +25,23 @@ export function readPath(journalRel: string, outRel = journalRel): string {
   return existsSync(j) || !existsSync(o) ? j : o;
 }
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
+/** Remove leftover <dest>.migrating-* siblings (a crashed earlier copy). */
+export function sweepMigratingTemps(to: string): void {
+  const dir = dirname(to), prefix = `${basename(to)}.migrating-`;
+  try { for (const name of readdirSync(dir)) if (name.startsWith(prefix)) rmSync(join(dir, name), { recursive: true, force: true }); } catch { /* dest parent missing */ }
+}
 /**
  * One-time copy (never a move) of the legacy data/out into data/reports, relative to `root`. Copies only when
  * ALPHA_OUT_DIR is unset/empty (an override never reaches into data/out), <root>/data/out is a directory and
  * <root>/data/reports does not exist (an existing dest, even empty, is never touched). Recursive, keeps timestamps;
  * data/out is left in place. Copies into a temp sibling and renames it into place, so a concurrent run or a crash never
- * leaves a half-copied dest. Idempotent: once dest exists, later calls return { copied: false }.
+ * leaves a half-copied dest. Orphan <dest>.migrating-* temps are swept at the start. Idempotent: once dest exists,
+ * later calls return { copied: false }.
  */
 export function migrateLegacyOutDir(root = process.cwd()): { copied: boolean; from?: string; to?: string } {
   if (process.env.ALPHA_OUT_DIR) return { copied: false };
   const from = resolve(root, LEGACY_OUT_DIR), to = resolve(root, DEFAULT_OUT_DIR);
+  sweepMigratingTemps(to);
   if (existsSync(to) || !isDir(from)) return { copied: false };
   const tmp = `${to}.migrating-${process.pid}`;
   rmSync(tmp, { recursive: true, force: true });
@@ -47,13 +55,41 @@ export function migrateLegacyOutDir(root = process.cwd()): { copied: boolean; fr
   } finally { rmSync(tmp, { recursive: true, force: true }); }
   return { copied: true, from, to };
 }
+/** Once per process: run migrateLegacyOutDir() so a writer cannot mkdir an empty default dest and skip the copy. */
+let outMigrate: { ok: true; result: ReturnType<typeof migrateLegacyOutDir> } | { ok: false; error: unknown } | undefined;
+export function resetOutMigrationForTests(): void { outMigrate = undefined; }
+export function ensureOutMigrated(root = process.cwd()): ReturnType<typeof migrateLegacyOutDir> {
+  if (outMigrate) { if (!outMigrate.ok) throw outMigrate.error; return outMigrate.result; }
+  try {
+    const result = migrateLegacyOutDir(root);
+    outMigrate = { ok: true, result };
+    return result;
+  } catch (error) {
+    outMigrate = { ok: false, error };
+    throw error;
+  }
+}
+/**
+ * Resolve a regenerable out path for reading: migrate once (errors leave dest uncreated), then the out-dir path, else
+ * a leftover file still in data/out (first-run state such as oil-front.json). An ALPHA_OUT_DIR override never falls back.
+ */
+export function readOutPath(...p: string[]): string {
+  try { ensureOutMigrated(); } catch { /* dest must stay absent so a later retry can still copy */ }
+  const o = outPath(...p);
+  if (existsSync(o) || process.env.ALPHA_OUT_DIR) return o;
+  const legacy = join(LEGACY_OUT_DIR, ...p);
+  return existsSync(legacy) ? legacy : o;
+}
 export const ALERTS_JSONL = "alerts.jsonl";
 export const cardRel = (id: string, ext: "md" | "json") => join("cards", `${id}.${ext}`);
 export const planRel = (dateEt: string) => join("plans", `${dateEt}.json`);
 export const flashRel = (name: string) => join("flash", name);
 
-/** atomic replace (tmp + rename) */
-export function writeAtomic(p: string, body: string): void { mkdirSync(dirname(p), { recursive: true }); writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); }
+/** atomic replace (tmp + rename). Migrates a leftover data/out once before creating any parent dirs. */
+export function writeAtomic(p: string, body: string): void {
+  ensureOutMigrated();
+  mkdirSync(dirname(p), { recursive: true }); writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p);
+}
 /** append-only history: never opens the file for truncation */
 export function appendJsonl(p: string, rows: unknown[]): void {
   if (!rows.length) return;

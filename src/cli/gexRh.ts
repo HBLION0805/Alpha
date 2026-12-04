@@ -21,7 +21,7 @@ import { QUOTE_BATCH } from "../options/chainWindow.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
 import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare, rhQuoteBatches } from "../options/gexRobinhood.ts";
 import { etDay, validRhDate, validRhSymbol, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({ options: {
   status: { type: "boolean" }, build: { type: "string" }, raw: { type: "string" }, date: { type: "string" }, expiries: { type: "string" },
@@ -110,11 +110,9 @@ if (values.show) {
   const md = [...(values.offline ? [] : renderGex(cboe)), ...renderGexCompare(cboe, rh, cfg.maxAgeH)];
   console.log(md.join("\n"));
   const out = values.out!;
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out + ".tmp", JSON.stringify({ generatedAt: now.toISOString(), maxAgeH: cfg.maxAgeH, windowPct, offline: !!values.offline,
+  writeAtomic(out, JSON.stringify({ generatedAt: now.toISOString(), maxAgeH: cfg.maxAgeH, windowPct, offline: !!values.offline,
     cboe: cboe.map((g) => (g.ok ? { symbol: g.symbol, net: g.net, flip: g.flip, callWall: g.callWall, putWall: g.putWall, asOfUtc: g.asOfUtc } : g)),
     robinhood: rh }, null, 2) + "\n");
-  renameSync(out + ".tmp", out);
   console.error(`[gex-rh] wrote ${out}`);
   process.exit(process.exitCode ?? 0);
 }

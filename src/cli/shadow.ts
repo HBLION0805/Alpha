@@ -11,14 +11,15 @@ import { parseArgs } from "node:util";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { loadMajorEvents } from "../options/majorEvents.ts";
 import { newLedger, processBars, shadowReport, type Bar, type DayInput, type Ledger } from "../shadow/engine.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { ledger: { type: "string", default: outPath("shadow", "ledger.json") }, brief: { type: "string", default: outPath("brief-latest.json") }, now: { type: "string" } } });
+ensureOutMigrated();
 const path = values.ledger!, now = values.now ? new Date(values.now) : new Date();
 const etDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 const etHm = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
 const load = (): Ledger | null => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
-const save = (L: Ledger) => { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path + ".tmp", JSON.stringify(L, null, 1) + "\n"); renameSync(path + ".tmp", path); };
+const save = (L: Ledger) => writeAtomic(path, JSON.stringify(L, null, 1) + "\n");
 
 if (positionals[0] === "report") {
   const L = load(); if (!L) { process.stdout.write("[shadow] 还没有账本（先运行 npm run shadow）\n"); process.exit(0); }

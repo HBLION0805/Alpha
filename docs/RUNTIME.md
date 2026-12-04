@@ -113,7 +113,7 @@ reset 期间（调度程序不在）错过、而且看门狗拉起时已经超�
 
 reset 会让：调度程序进程消失、`node_modules/` 消失。可再生输出现在在 `data/reports/`（`ALPHA_OUT_DIR`，默认），**reset 后保留**（简报、`briefs/` 归档、`alerts-latest.md`、`options-*-latest.*` 等都还在）；`data/journal/` 里的 alerts.jsonl、flash、paper.json 也不受影响。旧的 `data/out/` 照旧会被 reset 清掉，但已经没有任何程序写它。
 
-**一次性复制旧输出：** `scripts/run.sh`、`scripts/job.sh`、`scripts/restore.sh`（完整模式）建目录之前都会跑 `scripts/migrate-out-dir.ts`（`migrateLegacyOutDir()`，`src/storage/paths.ts`）：只有在 **没设 `ALPHA_OUT_DIR`**、`data/out/` 是目录、而 `data/reports/` **还不存在**时，才把 `data/out/` 整个复制（不是移动，保留时间戳）到 `data/reports/`，日志里出现 `[out-dir] copied …`。`data/out/` 原样留着；`data/reports/` 一旦存在（哪怕是空的）就再也不复制、不覆盖。设了 `ALPHA_OUT_DIR` 时完全不碰 `data/out/`。
+**一次性复制旧输出：** `scripts/run.sh`、`scripts/job.sh`、`scripts/restore.sh`（完整模式）建目录之前都会跑 `scripts/migrate-out-dir.ts`（`migrateLegacyOutDir()`，`src/storage/paths.ts`）：只有在 **没设 `ALPHA_OUT_DIR`**、`data/out/` 是目录、而 `data/reports/` **还不存在**时，才把 `data/out/` 整个复制（不是移动，保留时间戳）到 `data/reports/`，日志里出现 `[out-dir] copied …`。`data/out/` 原样留着；`data/reports/` 一旦存在（哪怕是空的）就再也不复制、不覆盖。设了 `ALPHA_OUT_DIR` 时完全不碰 `data/out/`。 复制失败时脚本**不会** `mkdir` 默认的 `data/reports/`（避免留下空目录让以后的复制永远不再发生）；CLI 写入走 `writeAtomic`，也会先跑一次同样的复制。
 
 恢复（一条命令，幂等，可以随时重复执行）：
 

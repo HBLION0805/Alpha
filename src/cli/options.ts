@@ -25,7 +25,7 @@ import { proposalPlan, renderPlan } from "../options/plan.ts";
 import { parseBars } from "../levels.ts";
 import type { CalendarEvent } from "../ingest/officialCalendar.ts";
 import type { Direction } from "../options/matrix.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   direction: { type: "string", default: "neutral" }, bars: { type: "string" }, earnings: { type: "string" }, book: { type: "string" }, journal: { type: "string" }, proposal: { type: "string" },
@@ -101,7 +101,6 @@ if (values.proposal) {
   extra.push(...renderPlan(plan));
 }
 const md0 = renderDashboard(dash, extra), md = banner ? md0.replace("\n", `\n\n> ⚠️ ${banner}\n`) : md0;
-mkdirSync(dirname(values.out!), { recursive: true });
 const jsonPath = values.out!.replace(/\.md$/, "") + ".json";
-for (const [p, body] of [[values.out!, md], [jsonPath, JSON.stringify(json, null, 2) + "\n"]] as const) { writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); }
+for (const [p, body] of [[values.out!, md], [jsonPath, JSON.stringify(json, null, 2) + "\n"]] as const) writeAtomic(p, body);
 process.stdout.write(md);

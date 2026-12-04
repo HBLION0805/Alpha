@@ -50,7 +50,7 @@ import { paperEquity, tradeCap, capLabel, entryCapUsd } from "../options/confide
 import { loadLevels } from "../macro/mentorLevels.ts";
 import { CBOE_INDEX, chainFromCboe, fetchCboeRaw } from "../options/gex.ts";
 import { macroEntry, migrateMacro } from "../options/macroLedger.ts";
-import { journalPath, outPath } from "../storage/paths.ts";
+import { journalPath, readOutPath } from "../storage/paths.ts";
 import { loadPlanDay } from "../storage/plans.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
@@ -78,9 +78,9 @@ if (cmd === "open") {
   const ps = typeof p.underlyingPrice === "number" ? p.underlyingPrice : p.underlyingPrice[p.symbol];
   if (live == null) fail([`无法取得 ${p.symbol} 实时价格（Yahoo），不能确认是真实数据`]);
   if (ps == null || Math.abs(ps / live! - 1) > 0.03) fail([`proposal underlyingPrice ${ps} 与 Yahoo ${live!.toFixed(2)} 相差 >3% → 方案已过期，请用当前链/报价重做`]);
-  const bfF = outPath("brief-latest.json"), bf = existsSync(bfF) ? JSON.parse(readFileSync(bfF, "utf8")) : null;
+  const bfF = readOutPath("brief-latest.json"), bf = existsSync(bfF) ? JSON.parse(readFileSync(bfF, "utf8")) : null;
   const brief = bf && now.getTime() - Date.parse(bf.generatedAt) < 12 * 3600_000 ? bf : {};
-  // §2.1 plan: today's persisted plan (<journal>/plans/<date>.json, survives a data/out wipe), else brief-latest.json
+  // §2.1 plan: today's persisted plan (<journal>/plans/<date>.json, survives a box reset), else brief-latest.json
   const planDay = loadPlanDay(etDate(now)), todayPlan = planDay?.plan ?? brief.plan ?? [];
   const year = now.getFullYear(), calF = new URL(`../../calendar/releases-${year}.json`, import.meta.url);
   const calendar = existsSync(calF) ? JSON.parse(readFileSync(calF, "utf8")).events ?? [] : [];

@@ -10,7 +10,7 @@ import { defaultCapital } from "../config.ts";
 import { existsSync } from "node:fs";
 import { buildDashboard, renderDashboard } from "../options/readinessDashboard.ts";
 import { shadowReport } from "../shadow/engine.ts";
-import { journalPath, outPath } from "../storage/paths.ts";
+import { journalPath, outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
 import { splitUnfilled, unfilledNote } from "../options/unfilled.ts";
 const { values } = parseArgs({ options: { journal: { type: "string", default: journalPath("paper.json") }, date: { type: "string" }, week: { type: "boolean" }, out: { type: "string" }, print: { type: "boolean" } } });
 const j = JSON.parse(readFileSync(values.journal!, "utf8"));
@@ -20,7 +20,7 @@ const capital = j.capital ?? defaultCapital();
 // Unfilled/resting orders have openedAt null: keep them out of every statistic and just list them.
 const { filled: entries, unfilled } = splitUnfilled<{ openedAt?: unknown; id?: unknown; symbol?: unknown }>(Array.isArray(j) ? j : j.entries) as { filled: any[]; unfilled: any[] };
 const note = unfilledNote(unfilled);
-const shadowF = outPath("shadow", "ledger.json"), shadowLines = values.week && existsSync(shadowF) ? shadowReport(JSON.parse(readFileSync(shadowF, "utf8"))) : undefined;
+const shadowF = readOutPath("shadow", "ledger.json"), shadowLines = values.week && existsSync(shadowF) ? shadowReport(JSON.parse(readFileSync(shadowF, "utf8"))) : undefined;
 const body = values.week
   ? weeklyReport({ shadowLines, entries, capital, from, to, readiness: readiness({ journal: entries, capital, shockDates: loadShockDates(entries.map((e) => e.openedAt.slice(0, 4))) }) }).md
     + "\n\n---\n\n" + renderDashboard(buildDashboard(entries, capital))
@@ -28,6 +28,6 @@ const body = values.week
   : renderReview(entries, capital, from, to);
 const md = note ? `${body}\n\n${note}` : body;
 const out = values.out ?? outPath(`review-${values.week ? "week-" : ""}${to}.md`);
-mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, md + "\n");
+writeAtomic(out, md + "\n");
 if (values.week && values.print) process.stdout.write(md + "\n");
 process.stdout.write(`[review] ${from}${from === to ? "" : `→${to}`} → ${out}\n`);

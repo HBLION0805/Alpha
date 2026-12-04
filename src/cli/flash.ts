@@ -24,5 +24,5 @@ await Promise.all(Object.entries(FLASH_SYMBOLS).map(async ([k, sym]) => {
 const f = buildFlash({ date, slot: values.slot as FlashSlot, now, calendar: cal, quotes });
 const out = flashPath(values["out-dir"]!, f.slot, date), kept = journalPath(flashRel(basename(out))), body = JSON.stringify(f, null, 2) + "\n";
 writeAtomic(kept, body); // persistent snapshot first
-mkdirSync(values["out-dir"]!, { recursive: true }); writeFileSync(out + ".tmp", body); renameSync(out + ".tmp", out);
+writeAtomic(out, body);
 console.error(`[flash] ${f.slot} ${date}: ${f.releases.length} release(s), ${Object.keys(FLASH_SYMBOLS).length - f.failed.length}/${Object.keys(FLASH_SYMBOLS).length} quotes → ${kept} + ${out}`);

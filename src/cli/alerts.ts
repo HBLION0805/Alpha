@@ -8,7 +8,7 @@ import { clusterItems } from "../cluster.ts";
 import { rank } from "../score.ts";
 import { trumpAlerts, TRUMP_SOURCES } from "../trump.ts";
 import { loadFollowups, loadFollowupInputs, followupLines } from "../macro/eventFollowup.ts";
-import { ALERTS_JSONL, appendJsonl, journalPath } from "../storage/paths.ts";
+import { ALERTS_JSONL, appendJsonl, journalPath, writeAtomic } from "../storage/paths.ts";
 import { renderAlertsMarkdown, selectNewAlerts, toAlert, premarketAlarmAlerts, ALARM_SOURCES } from "../alerts.ts";
 
 const { values } = parseArgs({
@@ -48,9 +48,7 @@ const fuLines = values.format === "json" ? [] : followupLines(loadFollowups().fo
 const body = values.format === "json" ? JSON.stringify({ generatedAt: now.toISOString(), count: alerts.length, alerts }, null, 2) + "\n" : renderAlertsMarkdown(alerts, now) + (fuLines.length ? `\n${fuLines.join("\n")}\n` : "");
 if (values.jsonl && !values["dry-run"]) appendJsonl(values.jsonl, alerts.map((a) => ({ at: now.toISOString(), ...a })));
 if (values.out) {
-  mkdirSync(dirname(values.out), { recursive: true });
-  writeFileSync(values.out + ".tmp", body);
-  renameSync(values.out + ".tmp", values.out);
+  writeAtomic(values.out, body);
 }
 if (body) process.stdout.write(body);
 console.error(`[alerts] ${alerts.length} new (threshold ${values.threshold}, ${ranked.length} clusters in last ${hours}h)`);

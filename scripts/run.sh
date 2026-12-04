@@ -18,9 +18,10 @@ node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 24 ? 0 : 1)
 # paper ledger live in the persistent journal (src/storage/paths.ts; ALPHA_JOURNAL_DIR, default data/journal)
 journal="${ALPHA_JOURNAL_DIR:-data/journal}"
 OUT="${ALPHA_OUT_DIR:-data/reports}"
-# one-time copy of a leftover data/out → data/reports (no-op once data/reports exists or ALPHA_OUT_DIR is set)
-node scripts/migrate-out-dir.ts || echo "[run] data/out → data/reports copy failed" >&2
-mkdir -p "$OUT" data/logs "$journal"
+# migrate leftover data/out; mkdir $OUT only after success / dest exists / ALPHA_OUT_DIR is set (never after a failed migrate)
+. scripts/ensure-out-dir.sh
+ensure_out_dir . || true
+mkdir -p data/logs "$journal"
 exec 9>data/.run.lock
 flock -n 9 || { echo "[run] previous run still active; skipping" >&2; exit 0; }
 log="data/logs/run-$(date +%Y%m%d).log"

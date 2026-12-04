@@ -12,7 +12,7 @@ import { renderMacro } from "../macro/render.ts";
 import type { MacroReport } from "../macro/build.ts";
 import { statSync } from "node:fs";
 import { fetchReleaseCalendar, upcoming, type CalendarEvent } from "../ingest/officialCalendar.ts";
-import { outPath } from "../storage/paths.ts";
+import { outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({
   options: { hours: { type: "string", default: "24" }, top: { type: "string", default: "15" }, out: { type: "string" }, "no-calendar": { type: "boolean" }, threshold: { type: "string", default: "60" } },
@@ -38,7 +38,7 @@ if (!values["no-calendar"]) {
 }
 // macro section from the latest `npm run brief` output (macro-latest.json), if fresh (< 6h)
 let macroSection: string | undefined;
-const macroPath = process.env.ALPHA_MACRO_JSON ?? outPath("macro-latest.json");
+const macroPath = process.env.ALPHA_MACRO_JSON ?? readOutPath("macro-latest.json");
 if (existsSync(macroPath) && now.getTime() - statSync(macroPath).mtimeMs < 6 * 3600_000) {
   try {
     macroSection = renderMacro(JSON.parse(readFileSync(macroPath, "utf8")) as MacroReport, false);
@@ -49,8 +49,6 @@ if (existsSync(macroPath) && now.getTime() - statSync(macroPath).mtimeMs < 6 * 3
 const md = renderDigest({ macroSection, ranked, sources: loadSources(), generatedAt: now, hours, top: Number(values.top), alertThreshold: Number(values.threshold), calendar, feedReport: store.feedReport() });
 store.close();
 if (values.out) {
-  mkdirSync(dirname(values.out), { recursive: true });
-  writeFileSync(values.out + ".tmp", md);
-  renameSync(values.out + ".tmp", values.out); // atomic: readers never see a half-written digest
+  writeAtomic(values.out, md); // atomic: readers never see a half-written digest
   console.error(`[digest] wrote ${values.out} (${ranked.length} clusters, ${items.length} items)`);
 } else process.stdout.write(md);
