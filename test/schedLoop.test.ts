@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseCrontab } from "../scripts/lib/cron.ts";
 import { DEFAULT_GRACE_MIN, GRACE_MIN, due, graceFor, initLast, nextLast } from "../scripts/lib/schedLoop.ts";
-import { ROTATE_BYTES, pruneLogs } from "../scripts/lib/logs.ts";
+import { ROTATE_BYTES, etDayNumber, pruneLogs } from "../scripts/lib/logs.ts";
 
 const min = (iso: string) => Math.floor(Date.parse(iso) / 60_000);
 // Fri 2026-12-04, EST (UTC-5): 08:25 ET = 13:25Z
@@ -76,5 +76,22 @@ test("pruneLogs: deletes old dated scheduler/job logs by name, rotates big .out 
     assert.equal(statSync(join(d, "scheduler-daemon.out.1")).size, ROTATE_BYTES + 1);
     assert.equal(readFileSync(join(d, "scheduler-jobs.out"), "utf8"), "x\n");
     assert.equal(done.length, 3);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("pruneLogs retention uses the ET calendar date, not UTC (22:00 ET is still that ET day)", () => {
+  // 2026-12-05T04:30:00Z is 2026-12-04 23:30 ET. UTC day is Dec 5, so a UTC clock would treat Nov 4 as 31 days old.
+  assert.equal(etDayNumber(Date.parse("2026-12-05T04:30:00Z")), Date.UTC(2026, 11, 4) / 86_400_000);
+  assert.equal(etDayNumber(Date.parse("2026-12-04T15:00:00Z")), Date.UTC(2026, 11, 4) / 86_400_000);
+  const d = mkdtempSync(join(tmpdir(), "alpha-logs-et-"));
+  try {
+    writeFileSync(join(d, "job-20261104.log"), "edge"); // exactly 30 ET days before Dec 4 → keep
+    writeFileSync(join(d, "scheduler-20261103.log"), "old"); // 31 ET days → delete
+    writeFileSync(join(d, "job-20261204.log"), "today");
+    const done = pruneLogs(d, Date.parse("2026-12-05T04:30:00Z"));
+    assert.equal(existsSync(join(d, "job-20261104.log")), true);
+    assert.equal(existsSync(join(d, "scheduler-20261103.log")), false);
+    assert.equal(existsSync(join(d, "job-20261204.log")), true);
+    assert.deepEqual(done, ["deleted scheduler-20261103.log"]);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });

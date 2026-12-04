@@ -58,3 +58,27 @@ test("every crontab command calls scripts/job.sh through ${ALPHA_SRC:-.} (the ru
   for (const j of ct.jobs) assert.match(j.command, /^bash \$\{ALPHA_SRC:-\.\}\/scripts\/job\.sh [a-z0-9-]+$/, j.command);
   assert.ok(existsSync("scripts/job.sh"));
 });
+
+test("DST spring gap: 02:xx ET on 2026-03-08 never exists, so a 02:30 Sunday job does not fire that day", () => {
+  const j = parseCrontab("30 2 * * 0 x").jobs[0]!;
+  const from = Math.floor(Date.parse("2026-03-08T06:00:00Z") / 60_000); // 01:00 EST
+  const to = Math.floor(Date.parse("2026-03-08T08:00:00Z") / 60_000);   // 04:00 EDT
+  const hits: string[] = [];
+  for (let m = from; m <= to; m++) if (matches(j, wallClock(new Date(m * 60_000), ET))) hits.push(new Date(m * 60_000).toISOString());
+  assert.deepEqual(hits, []);
+  // next real 02:30 ET is the following Sunday, already in EDT
+  assert.equal(iso(nextFire(j, ET, new Date("2026-03-08T06:59:00Z"))), "2026-03-15T06:30:00.000Z");
+  const later = parseCrontab("30 3 * * 0 x").jobs[0]!;
+  const hits3: string[] = [];
+  for (let m = from; m <= to; m++) if (matches(later, wallClock(new Date(m * 60_000), ET))) hits3.push(new Date(m * 60_000).toISOString());
+  assert.deepEqual(hits3, ["2026-03-08T07:30:00.000Z"]); // 03:30 EDT, once
+});
+
+test("DST fall repeat: 01:30 ET on 2026-11-01 occurs twice and a 01:30 Sunday job fires twice", () => {
+  const j = parseCrontab("30 1 * * 0 x").jobs[0]!;
+  const from = Math.floor(Date.parse("2026-11-01T04:00:00Z") / 60_000);
+  const to = Math.floor(Date.parse("2026-11-01T08:00:00Z") / 60_000);
+  const hits: string[] = [];
+  for (let m = from; m <= to; m++) if (matches(j, wallClock(new Date(m * 60_000), ET))) hits.push(new Date(m * 60_000).toISOString());
+  assert.deepEqual(hits, ["2026-11-01T05:30:00.000Z", "2026-11-01T06:30:00.000Z"]); // 01:30 EDT then 01:30 EST
+});

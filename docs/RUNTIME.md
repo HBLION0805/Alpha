@@ -60,7 +60,7 @@
 - **restore 锁**：`restore.sh` 全程持有 `data/run/restore.lock`（最多等 120 秒，拿不到就报 `another restore is running` 退出 1），所以两个看门狗同时触发也只有一个在动手。调度程序启动时这个 fd 被关掉，守护进程不会持有它。
 - **「在不在跑」看锁**：`restore.sh` 判断调度程序是否在跑，只看 `scheduler.lock` 是否被持有，不看心跳。`data/run/scheduler.json` 里的心跳只用来识别**冻住**的进程。
 - **冻住的守护进程**：`--ensure` 发现锁被持有、但心跳超过 **300 秒**没更新，就停掉那个 pid 并重新启动；心跳 90–300 秒之间只记一句并等待；锁被持有但还没有状态文件或状态里的 pid 已不在时也只等待，**绝不在锁被持有时再起第二个**。
-- **核实后才杀**：任何 pid 只有在 `/proc/<pid>/cmdline` 里含 `scheduler.ts` 时才会被杀（先 SIGTERM，10 秒后仍在才 SIGKILL）；pid 被别的进程复用时只报 `is not a scheduler (recycled?) - not killed`。只有进程真的消失、锁也释放后才报 `stopped`。
+- **核实后才杀**：任何 pid 只有在 `/proc/<pid>/cmdline` 里同时含 `scheduler.ts` 和 `--dir <本 ALPHA_DIR>` 时才会被杀（先 SIGTERM，10 秒后仍在才 SIGKILL）；pid 被别的进程复用时只报 `is not a scheduler (recycled?) - not killed`。只有进程真的消失、锁也释放后才报 `stopped`。
 - `--stop`：按上面的方式停掉调度程序。`--restart`：只做 stop + start（不跑 `npm ci`、不重建日线），然后打印下次触发时间。
 - `ALPHA_CRONTAB=<路径>`：让 `restore.sh` 用另一份 crontab 启动调度程序（默认是脚本旁边的 `scripts/alpha.crontab`）。
 
