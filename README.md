@@ -25,7 +25,7 @@ Routine 读取：`brief-latest.md`、`brief-latest.json`（`verdict`、`scenario
 ```bash
 npm run brief        # 每日简报：宏观 + 盘前 + 情景 + 价位 + 日历，一个 verdict；--no-alarms
 npm run alerts       # 新警报 → data/reports/alerts-latest.md / data/journal/alerts.jsonl（先 npm run poll 抓源）
-npm run volume       # 成交量异常（只用于确认，不单独下单）
+npm run volume       # 成交量异常 + 期权异常活动 UA（只用于确认，不单独下单；阈值 config/unusual-activity.json，docs/UNUSUAL_ACTIVITY.md）
 npm run levels       # 参考价位（只用于择时）
 npm run paper -- open|close|list|mark   # 模拟交易：先唱反调 critique，WARN 需 --ack
 npm run readiness    # 实盘准备度评分卡（只看模拟交易日志）
