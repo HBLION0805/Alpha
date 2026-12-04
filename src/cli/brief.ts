@@ -52,6 +52,7 @@ import { yahooQuote, yahooFutQuote } from "../adapters/yahoo.ts";
 import { OFFLINE_OIL_NOTE, type OilId } from "../macro/oilContract.ts";
 import { frontLevel, futSameChange, futNote, contractSeries, mergeFrontState, isFutures, parseContract, OFFLINE_FUT_NOTE, type FrontState, type SameContract } from "../macro/futContract.ts";
 import { briefArchivePath } from "../macro/briefArchive.ts";
+import { telegramStatusLine, withStatusLine } from "../notify/statusLine.ts";
 import { paperGate, renderGate } from "../macro/paperGate.ts";
 import { journalPath, outPath, readOutPath, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
 import { savePlanDay } from "../storage/plans.ts";
@@ -251,6 +252,7 @@ if (!values["no-alarms"]) {
 }
 store.close();
 const write = writeAtomic;
+res.md = withStatusLine(res.md, telegramStatusLine()); // failing Telegram push surfaced on top (src/notify/statusLine.ts)
 write(values.out, res.md);
 // dated archive of the premarket (07:00–09:29 ET) / close (16:00–18:59 ET) brief; brief-latest.md is still the one to send
 const archive = briefArchivePath(now, dirname(values.out)); if (archive) write(archive, res.md);

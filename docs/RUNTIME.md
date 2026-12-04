@@ -162,6 +162,8 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 
 - `fast.sh`：工作日 07:01–19:59 ET 的**奇数分钟**（crontab `1-59/2 7-19 * * 1-5`），所以永远不会和 `run-0730`/`poll`/`close`（都在 :00/:30）同一分钟触发。闸门与 `poll` 相同（NYSE 交易日；周末、节假日记 `SKIP gate: …`）。日志 `data/logs/fast-YYYYMMDD.log`，每次一行 `done fast=<ms> alerts=<ms> total=<ms>`。`alerts.ts` **不带 `--out`**：`alerts-latest.md`（`$OUT`，默认 `data/reports/`） 仍只由 `run.sh` 写。最坏耗时 45+5 + 40+5 秒 + 闸门，< 100 秒。
 - `run.sh`（每 30 分钟）照旧：全部源、简报、`alerts.ts --out … --jsonl …`。fast tick 只是让新闻更早进库、更早成为警报。
+- **`alerts-latest.md` 补上 fast tick 的警报**：fast tick 已经把警报追加进 `alerts.jsonl` 并在 SQLite 里记为已发，所以 `run.sh` 那一步通常找到 0 条新警报。为了让 `alerts-latest.md`（`data/reports/`（`ALPHA_OUT_DIR`））和 `run.sh` 的 stdout 不丢这些警报，`alerts.ts --out`（非 `--dry-run`）在 `alerts.jsonl` 旁边维护一个标记游标 `<journal>/alerts-latest-cursor.json`（格式和代码同通知器游标 `src/notify/cursor.ts`，但是**另一个文件**，通知器游标不受影响）：追加本次警报**之前**，读出标记之后的完整行（fast tick 写的，坏 JSON 行跳过并记 stderr，相同行只算一次，`at` 早于 `--hours` 窗口的不带），和本次新警报一起渲染（fast tick 的在前，按文件顺序）；`--format json` 的 `alerts`/`count` 也包含它们；stderr 记 `N new + M carried from fast ticks`。写完 `alerts-latest.md` 之后标记才前进到新的文件末尾（原子写）；写之前崩溃，下次会再显示一次（至少一次）。没有标记（第一次）或标记损坏：从本次追加之前的文件末尾开始，什么都不带。文件被改写：按最后一行 sha 重新定位，只带那一行之后的；那一行找不到：重置到末尾，不重放历史（stderr 记 `alerts-latest marker: resync/reset …`）。`--dry-run` 不读也不动标记。
+- **推送失败显示在报告顶部**：`data/run/telegram-status.json`（`ALPHA_TELEGRAM_STATUS` 可覆盖）为 `ok:false` 时，`alerts.ts` 的 markdown 输出（`alerts-latest.md`、`run.sh` stdout）和 `brief.ts`（`brief-latest.md`、存档、stdout）第一行是 `⚠ Telegram 推送失败：<since ET> 起，<failures> 次，<lastError，去敏，最多 160 字>`；有跳过的毒行时再加 `，已跳过 N 条（最近：<ET> <标题>）`；缺的字段写「数据缺失」（`src/notify/statusLine.ts`）。所以推送断着的时候 `alerts-latest.md` 即使没有警报也不是空的（有意如此）。`ok:true`、文件不存在或损坏时不显示；`--format json` 不加这一行。
 
 ### 锁：为什么 `run.sh` 永远不会因为 fast tick 被跳过
 
@@ -171,7 +173,7 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 | `data/.run.lock` | `run.sh`；`fast.sh` 只在拿到 `fast.lock` **之后**、非阻塞地拿 | 拿不到就记 `SKIP run.sh holds data/.run.lock` 退出 0 |
 | `data/run/telegram-notifier.lock` | 通知器守护进程整个生命周期（辅助 `flock` 子进程，同调度程序） | 「在不在跑」只看这个锁 |
 
-所以：fast tick 结束之前 `job.sh` 拿不到 `fast.lock`，`run.sh` 启动时 `.run.lock` 不可能被 fast tick 占着；`alerts.jsonl` 和 SQLite 只在 `.run.lock` 之下写，从不并发写。
+所以：fast tick 结束之前 `job.sh` 拿不到 `fast.lock`，`run.sh` 启动时 `.run.lock` 不可能被 fast tick 占着；`alerts.jsonl`、`alerts-latest-cursor.json` 和 SQLite 只在 `.run.lock` 之下写（fast tick 持有 `fast.lock` + `.run.lock`，`run.sh` 持有 `.run.lock`，经 `job.sh` 启动时还继承 `fast.lock`），从不并发写。手动跑 `run.sh`（不经 `job.sh`）时不持有 `fast.lock`，但仍靠 `.run.lock` 与 fast tick 互斥：谁后到谁跳过（fast tick 记 `SKIP run.sh holds data/.run.lock`；`run.sh` 打印 `previous run still active`）。
 
 ### fast tick 里的每个源（`sources.yaml` + `src/ingest/fastPolicy.ts`）
 
