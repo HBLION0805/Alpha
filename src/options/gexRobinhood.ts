@@ -135,6 +135,7 @@ const pct = (w: number) => `${+(w * 100).toFixed(2)}%`;
 export function renderGexCompare(cboe: GexOut[], rh: RhCompareInput[], maxAgeH = RH_GEX_MAX_AGE_H): string[] {
   const L = ["### 5.1b 两个来源并列（CBOE 延时 vs Robinhood 快照）", "",
     "两个来源窗口/到期/时间都不同，数字不调和；对不上就并列写出。墙位/翻转位/正负 gamma 的含义均为**推断**。", "",
+    ...(cboe.length > 0 && cboe.every((c) => !c.ok) ? ["- **CBOE 来源目前不可用**（本次全部失败；2026-12-04 起 box 访问 cdn.cboe.com 返回 403）。当前决定（DK/HBL 2026-12-04）：**暂只用 Robinhood 来源**，不绕过 CBOE 的拒绝访问；CBOE 行保持“不可用”，不编造。", ""] : []),
     "| 标的 | 来源 | 时间 (ET) | 到期范围 | 现价 | 净 GEX（每 1%） | 翻转位 | Call 墙 | Put 墙 |", "|---|---|---|---|---|---|---|---|---|"];
   const syms = [...new Set([...cboe.map((r) => r.symbol), ...rh.map((r) => r.symbol)])];
   const dash = "| — | — | — | — | — | — |";

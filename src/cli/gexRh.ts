@@ -15,7 +15,7 @@ import { expirationsFromChain, type ChainSource } from "../options/chainRefresh.
 import { QUOTE_BATCH } from "../options/chainWindow.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
 import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare } from "../options/gexRobinhood.ts";
-import { etDay, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, writeRhSnapshot } from "../options/gexRhStore.ts";
+import { etDay, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
 
 const { values } = parseArgs({ options: {
   status: { type: "boolean" }, build: { type: "string" }, raw: { type: "string" }, date: { type: "string" }, expiries: { type: "string" },
@@ -24,7 +24,8 @@ const { values } = parseArgs({ options: {
   show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: "data/out/gex-rh-latest.json" },
 } });
 const inDir = values.in!, cfg = rhGexConfig(), now = new Date();
-const windowPct = values.window ? Number(values.window) : cfg.windowPct;
+const symArg = (values.build ?? values.plan)?.toUpperCase();
+const windowPct = values.window ? Number(values.window) : symArg ? rhWindowFor(cfg, symArg) : cfg.windowPct;
 if (!(windowPct > 0 && windowPct < 1)) { console.error(`[gex-rh] --window 需在 (0,1) 内，例如 0.05`); process.exit(2); }
 const etTime = (iso: string) => `${new Date(iso).toLocaleString("zh-CN", { timeZone: "America/New_York", hour12: false })} ET`;
 const summary = (path: string, s: ReturnType<typeof assembleRhSnapshot>) => {
@@ -72,7 +73,7 @@ if (values.refresh) {
   const client = await mod.createChainSource();
   for (const s of cfg.symbols) { // concurrency 1; one failure does not stop the rest
     try {
-      const { snap, calls } = await refreshRhGex(client, s, { today: etDay(now), windowPct, delayMs: Number(values.delay) });
+      const { snap, calls } = await refreshRhGex(client, s, { today: etDay(now), windowPct: values.window ? windowPct : rhWindowFor(cfg, s), delayMs: Number(values.delay) });
       console.error(summary(writeRhSnapshot(inDir, snap), snap) + ` · 调用 ${calls}`);
     } catch (e) { console.error(`[gex-rh] ${s}: ❌ ${(e as Error).message}`); process.exitCode = 1; }
   }

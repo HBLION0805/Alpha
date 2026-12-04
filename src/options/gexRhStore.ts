@@ -15,16 +15,19 @@ const NY = "America/New_York";
 export const etDay = (iso: string | Date) => new Date(iso).toLocaleDateString("en-CA", { timeZone: NY });
 const DATE_DIR = /^\d{4}-\d\d-\d\d$/;
 
-export interface RhGexConfig { symbols: string[]; maxAgeH: number; windowPct: number }
+export interface RhGexConfig { symbols: string[]; maxAgeH: number; windowPct: number; windowBySymbol: Record<string, number> }
+/** Strike window for one symbol: rhWindowPctBySymbol[SYM] if set, else rhWindowPct. */
+export const rhWindowFor = (cfg: RhGexConfig, sym: string): number => cfg.windowBySymbol[sym.toUpperCase()] ?? cfg.windowPct;
 /** config/gex.json rhSymbols / rhMaxAgeH / rhWindowPct; ALPHA_RH_GEX_SYMBOLS=SPY,QQQ overrides the symbols. Defaults SPY,QQQ,NVDA · 18h · 5%. */
 export function rhGexConfig(path = "config/gex.json", env: NodeJS.ProcessEnv = process.env): RhGexConfig {
-  let c: { rhSymbols?: string[]; rhMaxAgeH?: number; rhWindowPct?: number } = {};
+  let c: { rhSymbols?: string[]; rhMaxAgeH?: number; rhWindowPct?: number; rhWindowPctBySymbol?: Record<string, unknown> } = {};
   try { if (existsSync(path)) c = JSON.parse(readFileSync(path, "utf8")); } catch { /* bad config → defaults */ }
   const envSyms = env.ALPHA_RH_GEX_SYMBOLS?.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean);
   return {
     symbols: envSyms?.length ? envSyms : Array.isArray(c.rhSymbols) && c.rhSymbols.length ? c.rhSymbols : ["SPY", "QQQ", "NVDA"],
     maxAgeH: Number(c.rhMaxAgeH) > 0 ? Number(c.rhMaxAgeH) : RH_GEX_MAX_AGE_H,
     windowPct: Number(c.rhWindowPct) > 0 ? Number(c.rhWindowPct) : RH_GEX_WINDOW_PCT,
+    windowBySymbol: Object.fromEntries(Object.entries(c.rhWindowPctBySymbol ?? {}).filter(([, v]) => Number(v) > 0 && Number(v) < 1).map(([k, v]) => [k.toUpperCase(), Number(v)])),
   };
 }
 
