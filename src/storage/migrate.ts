@@ -1,7 +1,7 @@
 /**
- * One-time, idempotent copy of persistent artifacts from data/out into the journal (npm run migrate:journal).
+ * One-time, idempotent copy of persistent artifacts from the out dir (outDir(); legacy layout) into the journal (npm run migrate:journal).
  * Never overwrites or deletes: existing journal files are kept (a differing copy is reported as a conflict),
- * alerts.jsonl lines already in the journal are not appended again. data/out is left untouched.
+ * alerts.jsonl lines already in the journal are not appended again. The out dir is left untouched.
  */
 import { appendFileSync, copyFileSync, constants, cpSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -26,9 +26,9 @@ export function migrateJournal(): MigrateReport {
   if (rows.length) { mkdirSync(dirname(journalPath(ALERTS_JSONL)), { recursive: true }); appendFileSync(journalPath(ALERTS_JSONL), rows.join("\n") + "\n", { flag: "a" }); }
   r.alertsAppended = rows.length;
   const names = existsSync(outPath()) ? readdirSync(outPath()) : [];
-  // flash snapshots: data/out/flash-*.json → <journal>/flash/
+  // flash snapshots: <out>/flash-*.json → <journal>/flash/
   for (const f of names.filter((n) => /^flash-.*\.json$/.test(n))) copyOnce(outPath(f), journalPath(flashRel(f)), r);
-  // plan cards: data/out/card-<SYM>.json/.md → <journal>/cards/<card id>.json/.md (same layout card.ts now writes)
+  // plan cards: <out>/card-<SYM>.json/.md → <journal>/cards/<card id>.json/.md (same layout card.ts now writes)
   const cardJson = names.filter((n) => /^card-.*\.json$/.test(n)), paired = new Set<string>();
   for (const f of cardJson) {
     let id = f.replace(/\.json$/, "");

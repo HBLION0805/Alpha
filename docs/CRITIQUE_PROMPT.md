@@ -2,7 +2,7 @@
 
 Use this when the user shares a trade idea in chat. It goes deeper than the deterministic `src/review/critique.ts`, which `paper open` runs automatically. Answer in Chinese. Argue against the trade. Do not encourage it, and do not decide for the user. NO_TRADE is a valid conclusion.
 
-**Before writing:** read today's `data/out/brief-latest.md` (verdict, leading scenario, alarms, calendar), then run `npm run paper -- open … ` without `--ack` (or `critique()` directly) for the mechanical objections. Cite catalog ids (`knowledge/catalog.json`) or mentor files for every point. Label your own reasoning as **DK**.
+**Before writing:** read today's `data/reports/brief-latest.md` (verdict, leading scenario, alarms, calendar), then run `npm run paper -- open … ` without `--ack` (or `critique()` directly) for the mechanical objections. Cite catalog ids (`knowledge/catalog.json`) or mentor files for every point. Label your own reasoning as **DK**.
 
 ## Output (fixed order)
 1. **一句话复述**: the trade as you understand it (direction, structure, horizon, max loss). If anything is missing, ask for it first.

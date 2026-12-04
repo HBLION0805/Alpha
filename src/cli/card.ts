@@ -1,6 +1,6 @@
 /**
  * 入场前计划卡: npm run card -- --sym SPY --dir bear [--structure put_spread] [--legs "+580P,-570P"] --exp 2026-10-23
- *   [--thesis "因为…所以…"] [--invalidation "收盘站上 225"] [--save] [--out data/out/card-<sym>.md (latest copy; kept: <journal>/cards/<id>.md/.json)]
+ *   [--thesis "因为…所以…"] [--invalidation "收盘站上 225"] [--save] [--out <outDir()>/card-<sym>.md (latest copy; kept: <journal>/cards/<id>.md/.json)]
  *   confidence: [--confidence low|medium|high|highest] [--tech-entry] → per-trade cap 0.5–2% of live paper equity (high/highest need macro + scenario plan + technical entry aligned)
  *   stock long: --structure long_stock [--shares 100] → protection / covered-call reminder in a sideways or junk phase (info only)
  *   bearish (做空清单, src/options/shortside.ts): [--sector SMH] [--squeeze-check "SI 3% · float 4B · gamma + · 无梗股热度"] [--horizon 10]
@@ -72,7 +72,7 @@ const card = buildCard({ now, reservedUsd: reserved.usd, sym, dir, structure: va
 const ob = cardOrderBlock(card);
 const md = [renderCard(card, spot, values.exp ?? null), "", ...(card.verdict !== "no" ? renderOrderBlock(ob) : [])].join("\n");
 const cardJson = JSON.stringify({ ...card, orderBlock: "reason" in ob ? null : ob }, null, 2) + "\n";
-// persistent copy per card id (<journal>/cards/), plus the regenerable "latest" copy in data/out for back-compat
+// persistent copy per card id (<journal>/cards/), plus the regenerable "latest" copy in outDir() for back-compat
 const kept = journalPath(cardRel(card.id, "md"));
 writeAtomic(kept, md + "\n"); writeAtomic(journalPath(cardRel(card.id, "json")), cardJson);
 const out = values.out ?? outPath(`card-${sym}.md`);

@@ -8,7 +8,7 @@ This generalizes PR #15's oil method (docs/OIL_VIX.md) to every futures series i
 - **Missing data:**
   - No quote or no underlyingSymbol → empty series → n/a and no alarm or flag.
   - Contract bars missing or short → price only, so the 5-day change, SMA and 52-week high are n/a.
-- **Roll label** 「已换月至 X」 comes only from the saved state `data/out/futures-front.json`, keyed by series id. Entries from the legacy `data/out/oil-front.json` are carried over.
+- **Roll label** 「已换月至 X」 comes only from the saved state `data/reports/futures-front.json` (`ALPHA_OUT_DIR`), keyed by series id. Entries from the legacy `oil-front.json` in the same dir are carried over.
 - **`--offline`**: the old continuous method is used, with a note.
 - Stocks, ETFs and indices (^VIX, ^TNX, SPY, …) are unchanged.
 
@@ -40,4 +40,4 @@ Tests: test/futcontract.test.ts (ES Dec→Mar roll: the fake +1.05% 🔥 is gone
 Review follow-ups:
 - **Mentor levels** (levels.json) were set on the contract that was front on the entry date. If that series rolled today, or its state `since` is after the entry date (for `@WTI_FRONT`: the entry-date calendar front ≠ the current front), the level shows **n/a（换月影响）** in the brief, the recap, the dead-cat checklist and `brief-latest.json` (so plan cards see `na`).
 - **Failed contract quote** → the scenario output shows 「⚠️ 数据不完整」 listing the symbols.
-- **First run after the merge** (no `data/out/futures-front.json` yet): a leader change is shown but not counted (no scenario alarm, `scenarioChanged: false`), because history moved by the back-adjustment ratio rather than the market.
+- **First run after the merge** (no `futures-front.json` in the out dir yet): a leader change is shown but not counted (no scenario alarm, `scenarioChanged: false`), because history moved by the back-adjustment ratio rather than the market.

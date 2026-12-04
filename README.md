@@ -15,16 +15,16 @@
 | 时间（ET，工作日） | 内容 |
 |---|---|
 | 每 30 分钟（box 上的调度程序，08:00–18:30） | `scripts/run.sh`：抓新闻 → 新警报 → 刷新简报（只写文件；推送给用户要靠聊天 routine） |
-| 07:30 / 16:30 | 每日中文简报 `data/out/brief-latest.md`：盘前版 / 收盘情景版；另存归档 `data/out/briefs/YYYY-MM-DD_HHMM_{premarket,close}.md`（ET 07:00–09:29 / 16:00–18:59） |
-| 07:00–09:29、16:15–16:59 | 成交量异常 `data/out/volume-latest.md` |
+| 07:30 / 16:30 | 每日中文简报 `data/reports/brief-latest.md`：盘前版 / 收盘情景版；另存归档 `data/reports/briefs/YYYY-MM-DD_HHMM_{premarket,close}.md`（ET 07:00–09:29 / 16:00–18:59） |
+| 07:00–09:29、16:15–16:59 | 成交量异常 `data/reports/volume-latest.md` |
 
-Routine 读取：`brief-latest.md`、`brief-latest.json`（`verdict`、`scenarioChanged`）、`alerts-latest.md`、`volume-latest.md`（都在 `data/out/` 下）。
+Routine 读取：`brief-latest.md`、`brief-latest.json`（`verdict`、`scenarioChanged`）、`alerts-latest.md`、`volume-latest.md`（都在 `data/reports/` 下：`ALPHA_OUT_DIR`，默认 `data/reports`，reset 后保留；旧的 `data/out/` 每次 reset 都会被清，遗留内容会被一次性复制过来，见 docs/RUNTIME.md §9）。QA C1 的简报归档路径是 `data/reports/briefs/`（docs/RUNTIME.md §10）。
 
 ## 命令（Node 24+，`npm install` 后）
 
 ```bash
 npm run brief        # 每日简报：宏观 + 盘前 + 情景 + 价位 + 日历，一个 verdict；--no-alarms
-npm run alerts       # 新警报 → data/out/alerts-latest.md / alerts.jsonl（先 npm run poll 抓源）
+npm run alerts       # 新警报 → data/reports/alerts-latest.md / data/journal/alerts.jsonl（先 npm run poll 抓源）
 npm run volume       # 成交量异常（只用于确认，不单独下单）
 npm run levels       # 参考价位（只用于择时）
 npm run paper -- open|close|list|mark   # 模拟交易：先唱反调 critique，WARN 需 --ack

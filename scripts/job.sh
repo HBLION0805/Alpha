@@ -21,7 +21,10 @@ if ! node_ge24; then
     [ -x "$d/node" ] && PATH="$d:$PATH" node_ge24 && { export PATH="$d:$PATH"; break; }
   done
 fi
-mkdir -p data/logs data/run data/out
+mkdir -p data/logs data/run
+# regenerable output dir (src/storage/paths.ts): one-time copy of a leftover data/out → data/reports, then create it
+node "$here/scripts/migrate-out-dir.ts" || echo "job.sh: data/out → data/reports copy failed" >&2
+mkdir -p "${ALPHA_OUT_DIR:-data/reports}"
 log="data/logs/job-$(date +%Y%m%d).log"
 say() { printf '%s [%s] %s\n' "$(date '+%F %T %Z')" "$job" "$*" >>"$log"; }
 # temp files (command output, backup copy) are removed on every exit path; a signal also stops the running command

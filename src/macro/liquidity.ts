@@ -8,6 +8,7 @@ import { dirname } from "node:path";
 import { parseFredCsv, type Obs } from "./fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { USER_AGENT } from "../ingest/rss.ts";
+import { outPath } from "../storage/paths.ts";
 
 export const LIQ = {
   dangerSofrIorbPp: 0.10,   // SOFR − IORB above +0.10pp = repo stress (Howell fig3: late-2025 spike)
@@ -124,7 +125,7 @@ export function parseCoinbaseCandles(j: unknown, now = new Date()): Obs[] {
 }
 export interface FetchOpts { now: Date; offline?: boolean; cachePath?: string; ttlHours?: number; timeoutMs?: number }
 export async function fetchLiquidity(o: FetchOpts): Promise<{ data: LiqData; meta: LiqMeta }> {
-  const cachePath = o.cachePath ?? "data/out/liquidity-cache.json", ttl = (o.ttlHours ?? 6) * 3600_000, timeout = o.timeoutMs ?? 20_000;
+  const cachePath = o.cachePath ?? outPath("liquidity-cache.json"), ttl = (o.ttlHours ?? 6) * 3600_000, timeout = o.timeoutMs ?? 20_000;
   const cache: LiqCache = existsSync(cachePath) ? JSON.parse(readFileSync(cachePath, "utf8")) : {};
   const since = new Date(o.now.getTime() - 420 * 864e5).toISOString().slice(0, 10);
   const data: LiqData = {}, meta: LiqMeta = { source: {}, errors: {} };

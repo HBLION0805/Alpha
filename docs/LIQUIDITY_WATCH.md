@@ -28,7 +28,7 @@ All values are taken **as of one reference date** = the earlier of the latest SO
 - 🚨 SOFR − IORB > +0.10pp → repo stress. An active alert downgrades 顺风确认 to 逆风减弱.
 
 ## Fetching and failures
-Per-series timeout 20 s; cache `data/out/liquidity-cache.json` (gitignored) reused for 6 h so the 30-minute run loop does not hit FRED every time.
+Per-series timeout 20 s; cache `data/reports/liquidity-cache.json` (gitignored) reused for 6 h so the 30-minute run loop does not hit FRED every time.
 A failed fetch falls back to the last cached series (labelled 「缓存 <time>Z」); with no cache the row shows 「数据不可用（reason）」 and the brief's failure footer lists it.
 `--offline` uses the cache only. Refresh cadence: computed on every brief; the weekly inputs (reserves) change once a week.
 

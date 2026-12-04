@@ -8,6 +8,7 @@ import { MISSING, INF, chg, qline, src, etStamp } from "./fmt.ts";
 import type { BriefBase, PremarketSummary } from "./types.ts";
 import { OFFENSE, DEFENSE, sessionBars, openingRange, vwap, gapFill, tone, cardStatus, cardsOf, n, sp } from "./intradayLogic.ts";
 import { closeSections } from "./intradayClose.ts";
+import { outPath } from "../storage/paths.ts";
 
 export { OFFENSE, DEFENSE, etParts, sessionBars, openingRange, vwap, gapFill, tone, cardStatus, closeQuality, roundLevels, cardsOf } from "./intradayLogic.ts";
 export type { CardStatusCard, CardState, CloseQuality, Gap, ToneLabel, Dominance } from "./intradayLogic.ts";
@@ -51,7 +52,7 @@ function sectors(c: Ctx): string[] {
   L.push("", t ? `- 进攻组（${OFFENSE.join("/")}）均值 ${sp(t.offense)}%，防守组（${DEFENSE.join("/")}）均值 ${sp(t.defense)}%，差 ${sp(t.diff)} pp → ${t.label}${INF}`
     : `- 进攻/防守：${NOJUDGE}（每组至少需要 2 个有效报价）`);
   const pm = c.i.premarket;
-  if (!pm) { L.push(`- 对照盘前：今天没有盘前 summary（data/out/${c.i.date}/premarket.json），无法对照`); return L; }
+  if (!pm) { L.push(`- 对照盘前：今天没有盘前 summary（${outPath(c.i.date, "premarket.json")}），无法对照`); return L; }
   L.push(`- 盘前判断：倾向 ${pm.lean ?? MISSING} · 广度 ${pm.breadth ?? MISSING} · 链条 ${pm.chain ?? MISSING}（盘前 ${etStamp(pm.generatedAt)}）`);
   if (!t || !pm.lean) L.push(`- 盘前 vs 盘中：${NOJUDGE}`);
   else {

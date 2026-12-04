@@ -230,3 +230,7 @@
 - `rules.ts dailyLossLimitPct` is now a **ceiling** (default 10 = the small-account %); the effective cap is `min(dated cap, card value)`, so a 5% card gives 5% from 10-30 and 2% before. Explicit `dailyCapPct` inputs (dashboard, paper gate, plan card) are also `min`'d with the dated cap on that day's equity.
 - Dates: ISO timestamps are converted to ET (`etDate`), not sliced (02:30Z on 10-30 = 10-29 ET). Reviews / 暴怒 / mentor use that day's equity (capital + simulated P&L closed before the day).
 - Placeholder stops (empty, 无, none, n/a, -, not recorded…) are not a hard stop.
+
+## 2026-12-04 — Regenerable output dir is data/reports (was data/out)
+- `data/out/` is wiped on every box reset ("out" is a reserved directory name), including the QA C1 archive `briefs/`. Default `ALPHA_OUT_DIR` is now `data/reports` (reset-safe); persistent artifacts stay in `data/journal`. QA C1 path becomes `data/reports/briefs/`.
+- A leftover `data/out/` is copied (not moved) once into `data/reports/` when `ALPHA_OUT_DIR` is unset and `data/reports/` does not exist yet; never overwrites. Older entries that name `data/out/...` describe the path at that time.

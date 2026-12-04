@@ -85,7 +85,7 @@ cd /workspace/Alpha && npm run -s gex-rh -- --status
 ```
 
 每个标的应为 `✅ 抓取于 <今天 ET 时间>`。可选预览（不访问网络）：
-`ALPHA_GEX_SYMBOLS=SPY,QQQ,NVDA,IWM,SMH npm run -s gex-rh -- --show --offline`（写 `data/out/gex-rh-latest.json`）。
+`ALPHA_GEX_SYMBOLS=SPY,QQQ,NVDA,IWM,SMH npm run -s gex-rh -- --show --offline`（写 `data/reports/gex-rh-latest.json`）。
 
 ## 6. 失败处理
 

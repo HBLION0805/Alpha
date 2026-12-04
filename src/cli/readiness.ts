@@ -1,5 +1,5 @@
 /**
- * npm run readiness [-- --journal data/journal/paper.json --capital 5000 --out data/out/readiness-latest.md]
+ * npm run readiness [-- --journal data/journal/paper.json --capital 5000 --out <outDir()>/readiness-latest.md]
  * Live-readiness scorecard from the paper-trade journal (src/options/readiness.ts). Shock days = VIX > VIX3M
  * (term-structure backwardation, from the macro store) + high-impact release days (calendar/releases-YYYY.json).
  */
@@ -11,10 +11,10 @@ import { loadShockDates } from "../options/shockdates.ts";
 import { readiness, renderReadiness } from "../options/readiness.ts";
 import type { JournalEntry } from "../options/journal.ts";
 import { buildDashboard, renderDashboard } from "../options/readinessDashboard.ts";
-import { journalPath } from "../storage/paths.ts";
+import { journalPath, outPath } from "../storage/paths.ts";
 import { splitUnfilled, unfilledNote } from "../options/unfilled.ts";
 
-const { values } = parseArgs({ options: { journal: { type: "string", default: journalPath("paper.json") }, capital: { type: "string" }, out: { type: "string", default: "data/out/readiness-latest.md" }, json: { type: "boolean", default: false } } });
+const { values } = parseArgs({ options: { journal: { type: "string", default: journalPath("paper.json") }, capital: { type: "string" }, out: { type: "string", default: outPath("readiness-latest.md") }, json: { type: "boolean", default: false } } });
 const raw = existsSync(values.journal!) ? JSON.parse(readFileSync(values.journal!, "utf8")) : { entries: [] };
 // Unfilled/resting orders (openedAt null) never opened a position: they don't count toward readiness.
 const { filled: journal, unfilled } = splitUnfilled<JournalEntry>(Array.isArray(raw) ? raw : raw.entries ?? []);

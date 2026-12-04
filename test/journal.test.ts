@@ -28,7 +28,7 @@ test("journalDir: ALPHA_JOURNAL_DIR override, default data/journal", () => {
   delete process.env.ALPHA_JOURNAL_DIR; assert.equal(journalDir(), "data/journal"); assert.equal(journalPath("alerts.jsonl"), join("data/journal", "alerts.jsonl"));
 });
 
-test("readPath: journal first, then legacy data/out, else the journal path", () => {
+test("readPath: journal first, then the outDir copy, else the journal path", () => {
   assert.equal(readPath("flash/flash-a.json", "flash-a.json"), join(jd, "flash/flash-a.json"));
   put(outPath("flash-a.json"), "{}"); assert.equal(readPath("flash/flash-a.json", "flash-a.json"), join(od, "flash-a.json"));
   put(journalPath("flash/flash-a.json"), "{}"); assert.equal(readPath("flash/flash-a.json", "flash-a.json"), join(jd, "flash/flash-a.json"));
@@ -53,7 +53,7 @@ test("plans: latest plan kept per ET day; history row only when verdict/ids chan
   assert.equal(loadPlanDay("2026-10-29"), null);
 });
 
-test("migrateJournal: copies flash/cards/plan/alerts from data/out; idempotent; never overwrites or duplicates", () => {
+test("migrateJournal: copies flash/cards/plan/alerts from the out dir; idempotent; never overwrites or duplicates", () => {
   const alerts = [{ at: "2026-10-29T13:00:00Z", headline: "a" }, { at: "2026-10-29T14:00:00Z", headline: "b" }];
   put(outPath("alerts.jsonl"), alerts.map((a) => JSON.stringify(a)).join("\n") + "\n");
   appendJsonl(journalPath("alerts.jsonl"), [alerts[0], { at: "2026-10-30T13:00:00Z", headline: "c" }]); // journal already has a + a newer one
@@ -74,14 +74,14 @@ test("migrateJournal: copies flash/cards/plan/alerts from data/out; idempotent; 
   assert.ok(existsSync(journalPath("cards/card-2026-10-29-NVDA-bear-abc.json")) && existsSync(journalPath("cards/card-AMD.md")));
   assert.deepEqual(loadPlanDay("2026-10-29")!.plan.map((p) => p.id), ["2026-10-29-SPY-short"]);
   assert.ok(!readdirSync(jd).includes("macro-latest.json"));
-  assert.ok(existsSync(outPath("alerts.jsonl")) && existsSync(outPath("card-NVDA.md")), "data/out left untouched");
+  assert.ok(existsSync(outPath("alerts.jsonl")) && existsSync(outPath("card-NVDA.md")), "out dir left untouched");
 
   const r2 = migrateJournal(); // re-run: nothing new
   assert.equal(r2.copied.length, 0); assert.equal(r2.alertsAppended, 0);
   assert.equal(jl(journalPath("alerts.jsonl")).length, 3);
 });
 
-test("migrateJournal: no data/out at all → empty report, no throw", () => {
+test("migrateJournal: no out dir at all → empty report, no throw", () => {
   rmSync(od, { recursive: true, force: true });
   assert.deepEqual(migrateJournal(), { copied: [], skipped: [], conflicts: [], alertsAppended: 0 });
 });
@@ -113,11 +113,11 @@ test("migrate:journal CLI snapshots the journal before copying", () => {
   assert.equal(readFileSync(journalPath("flash/flash-0830-2026-10-30.json"), "utf8"), '{"f":1}');
 });
 
-test("flash CLI (review #28): JSON kept in <journal>/flash/ with a data/out copy", () => {
+test("flash CLI (review #28): JSON kept in <journal>/flash/ with a regenerable outDir copy", () => {
   const cwd = new URL("..", import.meta.url).pathname;
   execFileSync(process.execPath, ["src/cli/flash.ts", "--slot", "0830", "--offline", "--out-dir", od], { cwd, env: { ...process.env }, encoding: "utf8", stdio: "pipe" });
   const name = readdirSync(od).find((f) => /^flash-0830-\d{4}-\d\d-\d\d\.json$/.test(f))!;
-  assert.ok(name, "data/out copy");
+  assert.ok(name, "outDir copy");
   const kept = readFileSync(journalPath("flash", name), "utf8");
   assert.equal(kept, readFileSync(join(od, name), "utf8")); assert.equal(JSON.parse(kept).slot, "0830");
 });

@@ -106,7 +106,8 @@ if [ $full -eq 1 ]; then
     say "npm ci"; npm ci --no-audit --no-fund >/dev/null 2>&1 || { say "npm ci FAILED"; exit 1; }
     echo "$want" >node_modules/.restore-lock-sha
   else say "node_modules ok"; fi
-  mkdir -p data/out data/logs data/run data/journal data/journal-backups
+  node "$here/scripts/migrate-out-dir.ts" || say "data/out → data/reports copy FAILED" # one-time copy of a leftover data/out
+  mkdir -p "${ALPHA_OUT_DIR:-data/reports}" data/logs data/run data/journal data/journal-backups
   say "bars rebuild (skips fresh files; reports symbols that fail)"
   for t in 1 2; do npm run -s bars -- --rebuild 2>&1 | grep -E '^\[bars\]' ; done
 fi

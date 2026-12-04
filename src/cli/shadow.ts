@@ -1,7 +1,7 @@
 /**
  * npm run shadow            — forward shadow tracking of the pre-registered backtest tracks A (v2a) and B (v2b + 200DMA short block).
  * npm run shadow -- report  — per-track equity, trades, win rate, expectancy, t, max DD vs SPY buy & hold since the start date.
- * Idempotent per trading day: each final SPY daily bar is processed once (data/out/shadow/ledger.json). Run after the post-close
+ * Idempotent per trading day: each final SPY daily bar is processed once (<outDir()>/shadow/ledger.json). Run after the post-close
  * (≥16:00 ET) brief; a bar for today waits until that brief exists. Read-only data (Yahoo daily bars + brief-latest.json); no broker calls.
  * Never touches the paper journal; never counted toward readiness, caps or sins. Spec: docs/SHADOW_TRACKS.md.
  */
@@ -11,8 +11,9 @@ import { parseArgs } from "node:util";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { loadMajorEvents } from "../options/majorEvents.ts";
 import { newLedger, processBars, shadowReport, type Bar, type DayInput, type Ledger } from "../shadow/engine.ts";
+import { outPath } from "../storage/paths.ts";
 
-const { values, positionals } = parseArgs({ allowPositionals: true, options: { ledger: { type: "string", default: "data/out/shadow/ledger.json" }, brief: { type: "string", default: "data/out/brief-latest.json" }, now: { type: "string" } } });
+const { values, positionals } = parseArgs({ allowPositionals: true, options: { ledger: { type: "string", default: outPath("shadow", "ledger.json") }, brief: { type: "string", default: outPath("brief-latest.json") }, now: { type: "string" } } });
 const path = values.ledger!, now = values.now ? new Date(values.now) : new Date();
 const etDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 const etHm = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });

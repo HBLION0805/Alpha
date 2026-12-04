@@ -3,7 +3,7 @@
  *   npm run alpha -- --mode overnight                 (Sun–Thu ~20:00 ET)
  *   npm run alpha -- --mode premarket                 (08:25 ET; also writes premarket.json for the intraday card status)
  *   npm run alpha -- --mode intraday --slot 1030|1530
- * Options: --date YYYY-MM-DD (ET, default today) · --out data/out · --in data/in · --journal data/journal
+ * Options: --date YYYY-MM-DD (ET, default today) · --out <outDir()> (default data/reports) · --in data/in · --journal data/journal
  * Output: <out>/<date>/<mode>[-<slot>].md. Never places orders; Robinhood/Alpaca are not called.
  */
 import { parseArgs } from "node:util";
