@@ -8,6 +8,8 @@
 |---|---|
 | `cron` / `crontab` / `anacron` / `atd` | 都没有安装；没有 root，`sudo` 不可用 |
 | systemd | 没有（PID 1 是 `tini`，`/run/systemd/system` 不存在） |
+| `apt-get install cron` | 失败：`Permission denied … dpkg lock`（uid 1000，非 root，无 sudo）。把 cron 解压到用户目录强行跑也没有意义：它同样不会在 reset 后自启 |
+| systemd 用户定时器 | 不可用：没有 systemd，`systemctl --user` 连不上 bus（`/run/user` 不存在） |
 | 用户级常驻进程 | 可以（`setsid nohup …`）。reset 会杀掉它，**reset 之后没有任何东西会自动把它拉起来** |
 | reset 保留什么 | `/workspace`，但名为 `out`、`dist`、`build`、`coverage`、`target` 或点开头的缓存目录会丢；`node_modules` 也丢。所以 **`data/out/`（含 `briefs/`、各模式简报）和 `node_modules/` 每次 reset 都会没**；`data/journal/`（paper.json、alerts.jsonl、flash/）和 `data/in/`、`data/logs/` 保留 |
 
