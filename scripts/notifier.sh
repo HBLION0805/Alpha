@@ -5,7 +5,7 @@
 #   scripts/notifier.sh --stop      stop it (verified pid only); "stopped" only once the pid is gone and the lock is free
 #   scripts/notifier.sh --restart   --stop, then --ensure
 #   scripts/notifier.sh --test      send ONE labeled test message now (no daemon, cursor untouched); exit code passed through
-#   scripts/notifier.sh --status    one line: running?, pid, heartbeat age, cursor line, push status
+#   scripts/notifier.sh --status    one line: running?, pid, heartbeat age, cursor line, push status, EOF start (if known)
 # Env: ALPHA_DIR runtime checkout that owns data/ (default: the repo this script lives in)
 #      ALPHA_TELEGRAM_ENV env file with TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID (default /workspace/alpha-secrets/telegram.env;
 #      outside the repo; its contents are never printed). ALPHA_NOTIFIER=0 → --ensure does nothing (box without Telegram).
@@ -97,8 +97,14 @@ push_status() { # prints the failure line and returns 1 when telegram-status.jso
   [ -n "$line" ] && { say "$line"; return 1; }
   return 0
 }
+env_mode_warn() { # group/other bits on the env file → one warning line (never refuses, never prints contents)
+  local m; m=$(stat -c %a "$envf" 2>/dev/null) || return 0
+  (( 8#$m & 8#077 )) && say "warning: telegram env $envf has mode $m (group/other access); chmod 600 recommended"
+  return 0
+}
 ensure_notifier() { # never starts a second daemon while the lock is held
   [ -f "$envf" ] || { say "notifier FAILED: telegram env file missing ($envf)"; return 1; }
+  env_mode_warn
   if ! lock_held; then start_notifier || return 1
   else
     local pid age
@@ -121,7 +127,10 @@ status_line() {
   fi
   cur=$(node -e 'try { console.log(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).lineCount ?? "?"); } catch { console.log("none"); }' "$cursorf" 2>/dev/null)
   local push; push=$(push_status) || rc=1
-  say "notifier $run · cursor line ${cur:-none} · ${push:-push ok}"
+  local eof; eof=$(node -e '
+    const c = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")), d = new Date(c.eofStartAt);
+    if (Number.isFinite(d.getTime()) && Number.isInteger(c.eofStartLine)) console.log(` · started at EOF ${d.toLocaleString("sv-SE", { timeZone: "America/New_York" })} ET (line ${c.eofStartLine})`);' "$cursorf" 2>/dev/null)
+  say "notifier $run · cursor line ${cur:-none} · ${push:-push ok}${eof}"
   return $rc
 }
 

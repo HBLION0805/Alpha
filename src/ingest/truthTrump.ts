@@ -6,8 +6,10 @@
  * Never posts, likes or replies anywhere.
  */
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { htmlText } from "./rss.ts";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { htmlText, USER_AGENT } from "./rss.ts";
 import type { FeedItem } from "../types.ts";
 
 export const TRUTH_ACCOUNT_ID = "107780257626128497";
@@ -49,27 +51,79 @@ export function parseOfficialStatuses(json: unknown): TrumpPost[] {
   });
 }
 
-export type Fetcher = (url: string, timeoutMs: number) => Promise<{ status: number; body: string }>;
-/** curl (Cloudflare treats Node fetch worse than curl); normal UA, hard timeout */
-export const curlFetch: Fetcher = (url, timeoutMs) => new Promise((res, rej) => execFile("curl", ["-s", "-L", "-A", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Safari/537.36", "-H", "Accept: application/json, application/rss+xml, */*", "--max-time", String(Math.ceil(timeoutMs / 1000)), "-w", "\n%{http_code}", url], { maxBuffer: 16e6 }, (err, out) => {
-  if (err) return rej(err); const i = out.lastIndexOf("\n"); res({ status: Number(out.slice(i + 1)), body: out.slice(0, i) });
-}));
+/** HTTP validators for a conditional request (sent as If-None-Match / If-Modified-Since) */
+export interface Validators { etag?: string; lastModified?: string }
+export interface FetchResponse { status: number; body: string; etag?: string; lastModified?: string }
+export type Fetcher = (url: string, timeoutMs: number, opts?: Validators) => Promise<FetchResponse>;
+/** per-URL validators + the posts last written (fastPoll: data/run/truth-http-cache.json + data/in/truth-trump.json) */
+export interface TruthHttpCache { get(url: string): Validators | undefined; set(url: string, v: Validators): void; previous?: () => TrumpPost[] }
 
-/** official API first, mirror fallback; never throws — failures land in `errors` with via "none" */
-/** skipOfficial: go straight to the mirror (the fast tick skips the official API for 30 min after a 403) */
-export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date; skipOfficial?: boolean } = {}): Promise<TruthFile> {
-  const f = opts.fetcher ?? curlFetch, t = opts.timeoutMs ?? 15_000, errors: string[] = [], fetchedAt = (opts.now ?? new Date()).toISOString();
+const oneLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
+/** curl argv (no shell): honest UA, hard timeout, response headers dumped to headerFile, optional conditional headers */
+export function curlArgs(url: string, timeoutMs: number, headerFile: string, opts?: Validators): string[] {
+  const a = ["-s", "-L", "-A", USER_AGENT, "-H", "Accept: application/json, application/rss+xml, */*", "--max-time", String(Math.ceil(timeoutMs / 1000)), "-D", headerFile, "-w", "\n%{http_code}"];
+  if (opts?.etag) a.push("-H", `If-None-Match: ${oneLine(opts.etag)}`);
+  if (opts?.lastModified) a.push("-H", `If-Modified-Since: ${oneLine(opts.lastModified)}`);
+  a.push(url);
+  return a;
+}
+/** ETag / Last-Modified of the LAST header block (-L dumps one block per redirect hop) */
+export function parseHeaderDump(text: string): Validators {
+  const blocks = text.split(/\r?\n\r?\n/).filter((b) => /^HTTP\//.test(b.trim()));
+  const out: Validators = {};
+  for (const l of (blocks.at(-1) ?? "").split(/\r?\n/)) {
+    const m = l.match(/^([A-Za-z-]+):\s*(.*?)\s*$/); if (!m || !m[2]) continue;
+    const k = m[1]!.toLowerCase();
+    if (k === "etag") out.etag = m[2]; else if (k === "last-modified") out.lastModified = m[2];
+  }
+  return out;
+}
+/** curl (Cloudflare treats Node fetch worse than curl); honest UA, hard timeout, conditional when validators are given */
+export const curlFetch: Fetcher = (url, timeoutMs, opts) => new Promise((res, rej) => {
+  const dir = mkdtempSync(join(tmpdir(), "alpha-curl-")), hdr = join(dir, "headers");
+  execFile("curl", curlArgs(url, timeoutMs, hdr, opts), { maxBuffer: 16e6 }, (err, out) => {
+    let v: Validators = {};
+    try { v = parseHeaderDump(readFileSync(hdr, "utf8")); } catch { /* no headers (curl failed) */ }
+    rmSync(dir, { recursive: true, force: true });
+    if (err) return rej(err);
+    const i = out.lastIndexOf("\n");
+    res({ status: Number(out.slice(i + 1)), body: out.slice(0, i), ...v });
+  });
+});
+
+/**
+ * official API first, mirror fallback; never throws — failures land in `errors` with via "none".
+ * skipOfficial: go straight to the mirror (the fast tick skips the official API for 30 min after a 403).
+ * cache: conditional requests; a 304 returns cache.previous() (the last written posts). A 304 with no previous posts
+ * is recorded as "<name>: 304 without cached data" and retried once unconditionally. Without cache: unconditional.
+ */
+export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date; skipOfficial?: boolean; cache?: TruthHttpCache } = {}): Promise<TruthFile> {
+  const f = opts.fetcher ?? curlFetch, t = opts.timeoutMs ?? 15_000, errors: string[] = [], fetchedAt = (opts.now ?? new Date()).toISOString(), c = opts.cache;
+  const one = async (name: "official" | "mirror", url: string, parse: (body: string) => TrumpPost[], empty: string, httpErr: (r: FetchResponse) => string): Promise<TrumpPost[] | null> => {
+    try {
+      const v = c?.get(url), cond = v && (v.etag || v.lastModified) ? v : undefined;
+      let r = cond ? await f(url, t, cond) : await f(url, t);
+      if (r.status === 304) {
+        const prev = c?.previous?.() ?? [];
+        if (prev.length) return prev;
+        errors.push(`${name}: 304 without cached data`);
+        r = await f(url, t);
+      }
+      if (r.status === 200) {
+        const data = parse(r.body);
+        if (data.length) { if (c && (r.etag || r.lastModified)) c.set(url, { ...(r.etag ? { etag: r.etag } : {}), ...(r.lastModified ? { lastModified: r.lastModified } : {}) }); return data; }
+        errors.push(empty);
+      } else errors.push(httpErr(r));
+    } catch (e) { errors.push(`${name}: ${(e as Error).message.split("\n")[0]}`); }
+    return null;
+  };
   if (opts.skipOfficial) errors.push("official: skipped (recent 403)");
-  else try {
-    const r = await f(TRUTH_API, t);
-    if (r.status === 200) { const data = parseOfficialStatuses(JSON.parse(r.body)); if (data.length) return { source: "truth", fetchedAt, via: "official", errors, data }; errors.push("official: 0 statuses"); }
-    else errors.push(`official: HTTP ${r.status}${/Just a moment/.test(r.body) ? " (Cloudflare challenge)" : ""}`);
-  } catch (e) { errors.push(`official: ${(e as Error).message.split("\n")[0]}`); }
-  try {
-    const r = await f(TRUTH_MIRROR, t);
-    if (r.status === 200) { const data = parseMirrorFeed(r.body); if (data.length) return { source: "truth", fetchedAt, via: "mirror", errors, data }; errors.push("mirror: 0 items"); }
-    else errors.push(`mirror: HTTP ${r.status}`);
-  } catch (e) { errors.push(`mirror: ${(e as Error).message.split("\n")[0]}`); }
+  else {
+    const data = await one("official", TRUTH_API, (b) => parseOfficialStatuses(JSON.parse(b)), "official: 0 statuses", (r) => `official: HTTP ${r.status}${/Just a moment/.test(r.body) ? " (Cloudflare challenge)" : ""}`);
+    if (data) return { source: "truth", fetchedAt, via: "official", errors, data };
+  }
+  const data = await one("mirror", TRUTH_MIRROR, parseMirrorFeed, "mirror: 0 items", (r) => `mirror: HTTP ${r.status}`);
+  if (data) return { source: "truth", fetchedAt, via: "mirror", errors, data };
   return { source: "truth", fetchedAt, via: "none", errors, data: [] };
 }
 

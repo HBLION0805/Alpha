@@ -1,6 +1,6 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadTelegramEnv, parseEnvText, redact } from "../src/notify/telegramEnv.ts";
@@ -28,7 +28,13 @@ test("redact: secrets, bot<token> paths, API URLs, bare token shape; empty secre
 test("loadTelegramEnv: export, quotes, comments, blank lines; missing key error names the key, never values", () => {
   const d = tmp(), p = join(d, "telegram.env");
   writeFileSync(p, `# telegram\n\nexport TELEGRAM_BOT_TOKEN="${TOKEN}"\nTELEGRAM_CHAT_ID='${CHAT}'\nOTHER=x # note\n`);
-  assert.deepEqual(loadTelegramEnv(p), { token: TOKEN, chatId: CHAT });
+  chmodSync(p, 0o600);
+  assert.deepEqual(loadTelegramEnv(p), { token: TOKEN, chatId: CHAT }, "mode 600 → no warning");
+  chmodSync(p, 0o640);
+  const w = loadTelegramEnv(p);
+  assert.equal(w.token, TOKEN, "never refused");
+  assert.equal(w.warning, `telegram env ${p} has mode 0640 (group/other access); chmod 600 recommended`);
+  assert.ok(!w.warning!.includes(TOKEN) && !w.warning!.includes(CHAT));
   assert.equal(parseEnvText("A=1 # c\nB = 2\n").A, "1");
   writeFileSync(p, `TELEGRAM_BOT_TOKEN=${TOKEN}\n`);
   assert.throws(() => loadTelegramEnv(p), (e: Error) => { assert.match(e.message, /TELEGRAM_CHAT_ID/); assert.match(e.message, new RegExp(p)); assert.ok(!e.message.includes("TELEGRAM_BOT_TOKEN")); clean(e.message); return true; });

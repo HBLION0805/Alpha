@@ -187,9 +187,12 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 
 状态在 `data/run/fast-poll-state.json`（每个源 `nextAt`/`failStreak`/`lastStatus`，Truth 的 `officialSkipUntil`）。删掉它等于所有源下一次立即到期。
 
+Truth 请求用诚实的 UA（`src/ingest/rss.ts` 的 `USER_AGENT`，不冒充浏览器）。fast tick 的 Truth 步骤发条件请求：ETag/Last-Modified 存在 `data/run/truth-http-cache.json`（原子写），304 就沿用 `data/in/truth-trump.json` 里已有的帖子；304 但没有旧帖时记 `mirror: 304 without cached data` 并无条件重试一次。`run.sh` 里的 `npm run trump` 永远无条件请求。删掉缓存文件等于下一次无条件请求。
+
 ### 通知器（`scripts/telegram-notifier.ts`）
 
 - **游标** `<journal>/telegram-push-cursor.json`（字节偏移 + 行号 + 最后一行 sha256）。第一次启动（或游标损坏）**从文件末尾开始，什么都不发**。只消费以 `\n` 结尾的完整行；半行等下次。每行所有分段都被 Telegram 接受后游标才前进，所以每条警报按顺序、**至少一次**（不是恰好一次）：Telegram 已接受最后一段、游标文件还没写入的那几毫秒内进程若崩溃或被杀，重启后这一条会重发一次；除下面写明的情形（反复 400 的“毒行”被跳过并标记、积压被折叠成一行摘要）外，不会漏发；文件被改写/截断时按 sha 找回上次那行之后继续，找不到就跳到末尾（不补发）。坏 JSON 行记日志跳过。
+- **改写/截断与重置**：文件被改写后，游标按最后一行已发行的 sha256 重新定位，**从那一行之后继续**（不丢不重）。只有那一行已经不在文件里时才**重置到文件末尾**：此时重置之前还没发出的行**不会补发**（日志记 `cursor reset`）。重置和首次启动一样在游标里记 `eofStartAt`/`eofStartLine`，`notifier.sh --status` 显示 `started at EOF <ET 时间> (line N)`。`alerts.jsonl` 只追加，从来没有轮转过；要轮转它必须先停通知器、等它发完。
 - **消息格式**（纯文本，关闭链接预览，超过 4000 字自动分段并加 `(i/n)`）：`🚨 Alpha 警报`（升级时加 `（⬆️ 升级）`）、`分数 N（规则打分）`、标题、`主题（推断）`、`关注（推断）`、`来源（N）`、`首见 … · 最近 … · 写入 …`（ET）、原文/注（有才写）、链接列表。缺的字段写「数据缺失」，不猜。
 - **失败**：按 Telegram 的 `retry_after`，否则 2 秒起翻倍、最长 5 分钟重试。连续失败 3 次写 `data/run/telegram-status.json` `{ok:false, lastError, since, failures}`（已去掉 token/chat id），成功一次就删掉；守护进程启动时也会删掉上一个进程留下的旧文件。env 文件缺失/缺键时同样写 `ok:false`，每 60 秒重试。
 - **毒行（400）**：同一行被 Telegram 回 400（该行本身有问题）连续 3 次（中间照常退避）就**跳过**：记日志（行号、写入时间、标题前 80 字、去敏后的 400 描述），游标前进，`telegram-status.json` 写 `{ok:false, lastError:"line N skipped after 3× 400: …", skipped, lastSkipped:{lineNo,at,headline}}`，并尽力发一条（不重试）`⚠ Alpha：一条警报被 Telegram 拒绝（400）已跳过：… 见 alerts.jsonl 第 N 行`。之后任何一次发送成功，状态文件变成 `{ok:true, skipped, lastSkipped}`（留证据、不触发看门狗）。401/403/404、网络错误、超时、429、5xx **永不跳过**，照旧全局重试并报警。
@@ -210,4 +213,5 @@ scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──�
 ### 密钥
 
 - 只放在仓库**外**的 env 文件：默认 `/workspace/alpha-secrets/telegram.env`（`TELEGRAM_BOT_TOKEN=…`、`TELEGRAM_CHAT_ID=…`），用 `ALPHA_TELEGRAM_ENV=<路径>` 覆盖。不要写进 crontab、仓库或日志。
+- env 文件应为 `chmod 600`。有 group/other 权限位时不拒绝，但守护进程在日志里记一次 `warning: telegram env … has mode …`，`notifier.sh --test`/`--ensure` 也打印这条警告（只有路径和权限，从不打印内容）。
 - 任何脚本都不打印它的内容；所有日志、状态文件和错误都经过去敏（token、chat id、`/bot<token>` 形式的 URL）。`ALPHA_TELEGRAM_API_BASE` 只给测试用（指向本地假服务器）。

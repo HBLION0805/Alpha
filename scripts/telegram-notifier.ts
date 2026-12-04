@@ -49,6 +49,7 @@ async function main(): Promise<void> {
   if (values.test) { // no lock, no daemon, never touches the cursor
     try {
       const env = loadTelegramEnv(); secrets = [env.token, env.chatId];
+      if (env.warning) console.error(`warning: ${env.warning}`);
       const r = await sendMessage({ token: env.token, chatId: env.chatId, text: formatTest(new Date()) });
       if (r.ok) { console.log(`telegram test ok (message_id ${r.messageId ?? "?"}, ${r.ms} ms)`); process.exit(0); }
       console.error(redact(`telegram test failed: ${r.status} ${r.description}`, secrets)); process.exit(1);
@@ -91,10 +92,11 @@ async function main(): Promise<void> {
   const st = newState();
   try { ensureCursor({ jsonl: P.jsonl, cursorPath: P.cursorPath, log }, st); } catch (e) { log(`cursor init failed: ${(e as Error).message}`); }
 
-  let env: TelegramEnv | null = null, envFailSince: string | null = null;
+  let env: TelegramEnv | null = null, envFailSince: string | null = null, envWarned = false;
   const tryEnv = (): boolean => {
     try {
       env = loadTelegramEnv(); secrets = [env.token, env.chatId];
+      if (env.warning && !envWarned) { envWarned = true; log(`warning: ${env.warning}`); }
       if (envFailSince) { removeStatus(P.statusPath); log("telegram env loaded"); }
       envFailSince = null; return true;
     } catch (e) {

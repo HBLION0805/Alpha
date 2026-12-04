@@ -8,7 +8,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
-export interface Cursor { byteOffset: number; lineCount: number; lastLineSha256: string | null; updatedAt: string }
+/** eofStartAt/eofStartLine: when (ISO) and at which line the notifier last started at EOF (first run / reset); informational */
+export interface Cursor { byteOffset: number; lineCount: number; lastLineSha256: string | null; updatedAt: string; eofStartAt?: string; eofStartLine?: number }
 export interface Entry { line: string; startOffset: number; endOffset: number; lineNo: number; sha256: string }
 export type VerifyStatus = "ok" | "resync" | "reset";
 
@@ -97,9 +98,12 @@ export function readNew(file: string, c: Cursor, maxLines = 100): Entry[] {
   return out;
 }
 
+/** the EOF-start marker of c (if any), to carry into a derived cursor */
+export const eofStart = (c: Cursor): Pick<Cursor, "eofStartAt" | "eofStartLine"> =>
+  typeof c.eofStartAt === "string" && Number.isSafeInteger(c.eofStartLine) ? { eofStartAt: c.eofStartAt, eofStartLine: c.eofStartLine } : {};
+
 export function advance(c: Cursor, e: Entry, now: Date = new Date()): Cursor {
-  void c;
-  return { byteOffset: e.endOffset, lineCount: e.lineNo, lastLineSha256: e.sha256, updatedAt: now.toISOString() };
+  return { byteOffset: e.endOffset, lineCount: e.lineNo, lastLineSha256: e.sha256, updatedAt: now.toISOString(), ...eofStart(c) };
 }
 
 const isCursor = (x: unknown): x is Cursor => {
@@ -114,7 +118,7 @@ export function loadCursor(path: string): { cursor: Cursor | null; error?: strin
   try {
     const c = JSON.parse(raw) as unknown;
     if (!isCursor(c)) return { cursor: null, error: `cursor ${path} is invalid` };
-    return { cursor: { byteOffset: c.byteOffset, lineCount: c.lineCount, lastLineSha256: c.lastLineSha256, updatedAt: String(c.updatedAt ?? "") } };
+    return { cursor: { byteOffset: c.byteOffset, lineCount: c.lineCount, lastLineSha256: c.lastLineSha256, updatedAt: String(c.updatedAt ?? ""), ...eofStart(c) } };
   } catch { return { cursor: null, error: `cursor ${path} is not JSON` }; }
 }
 

@@ -3,10 +3,11 @@
  * ALPHA_TELEGRAM_ENV) holds TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. Values never appear in errors or logs:
  * every string that could contain the API URL or a response goes through redact().
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 
 export const DEFAULT_TELEGRAM_ENV = "/workspace/alpha-secrets/telegram.env";
-export interface TelegramEnv { token: string; chatId: string }
+/** warning: set when the env file is readable/writable by group or other (never refused, contents never shown) */
+export interface TelegramEnv { token: string; chatId: string; warning?: string }
 
 /** KEY=VALUE lines; optional `export `, surrounding quotes, # comments and blank lines. Values are never echoed. */
 export function parseEnvText(text: string): Record<string, string> {
@@ -34,7 +35,10 @@ export function loadTelegramEnv(path = process.env.ALPHA_TELEGRAM_ENV ?? DEFAULT
   const kv = parseEnvText(text);
   const missing = ["TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"].filter((k) => !kv[k]);
   if (missing.length) throw new Error(`telegram env ${path}: missing ${missing.join(", ")}`);
-  return { token: kv.TELEGRAM_BOT_TOKEN!, chatId: kv.TELEGRAM_CHAT_ID! };
+  let mode = 0;
+  try { mode = statSync(path).mode & 0o777; } catch { /* read succeeded; mode unknown */ }
+  const warning = mode & 0o077 ? `telegram env ${path} has mode ${mode.toString(8).padStart(4, "0")} (group/other access); chmod 600 recommended` : undefined;
+  return { token: kv.TELEGRAM_BOT_TOKEN!, chatId: kv.TELEGRAM_CHAT_ID!, ...(warning ? { warning } : {}) };
 }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

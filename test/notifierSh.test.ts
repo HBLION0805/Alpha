@@ -2,7 +2,7 @@
 // (ALPHA_TELEGRAM_API_BASE), credentials are fake and live in the temp ALPHA_DIR. Daemons are stopped by verified pid.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RESTORE, ROOT, alive, killAll, sleep, startProc, started, waitFor } from "./schedProc.ts";
@@ -111,13 +111,30 @@ test("notifier.sh end to end with a fake Telegram: start at EOF, one alert → o
   assert.equal(tg.posts.length, 2);
   assert.match(tg.posts[1]!.body.text!, /Tariff headline/);
   const st = await run(NOTIFIER_SH, ["--status"], env);
-  assert.match(st.out, new RegExp(`notifier running \\(pid ${pid}, heartbeat \\d+s ago\\) · cursor line 3 · push ok`));
+  assert.match(st.out, new RegExp(`notifier running \\(pid ${pid}, heartbeat \\d+s ago\\) · cursor line 3 · push ok · started at EOF \\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d ET \\(line 1\\)`));
 
   const down = await run(NOTIFIER_SH, ["--stop"], env);
   assert.equal(down.code, 0, down.out);
   assert.match(down.out, new RegExp(`notifier pid ${pid} stopped`));
   assert.equal(alive(pid!), false);
   assert.ok(lockFree(lock), "lock released");
+});
+
+test("notifier.sh --status (no daemon): EOF start from the cursor in ET; --test warns about a group/other-readable env file", async () => {
+  const dir = alpha(3);
+  writeFileSync(join(dir, "data/journal/telegram-push-cursor.json"), JSON.stringify({ byteOffset: 0, lineCount: 5, lastLineSha256: null, updatedAt: "", eofStartAt: "2026-12-04T15:04:05.000Z", eofStartLine: 3 }));
+  const st = await run(NOTIFIER_SH, ["--status"], envFor(dir));
+  assert.equal(st.code, 1, st.out);
+  assert.equal(st.out.trim(), "notifier not running · cursor line 5 · push ok · started at EOF 2026-12-04 10:04:05 ET (line 3)");
+  writeFileSync(join(dir, "data/journal/telegram-push-cursor.json"), JSON.stringify({ byteOffset: 0, lineCount: 2, lastLineSha256: null, updatedAt: "" }));
+  assert.equal((await run(NOTIFIER_SH, ["--status"], envFor(dir))).out.trim(), "notifier not running · cursor line 2 · push ok", "old cursor without marker");
+  const envf = fakeEnvFile(dir); chmodSync(envf, 0o644);
+  const tg = await fakeTelegram(); servers.push(tg);
+  const w = await run(NOTIFIER_SH, ["--test"], envFor(dir, { ALPHA_TELEGRAM_ENV: envf, ALPHA_TELEGRAM_API_BASE: tg.base }));
+  assert.equal(w.code, 0, w.out);
+  assert.match(w.out, new RegExp(`warning: telegram env ${envf.replace(/[.]/g, "\\.")} has mode 0644 \\(group/other access\\); chmod 600 recommended`));
+  assert.ok(!w.out.includes(FAKE_TOKEN) && !w.out.includes(FAKE_CHAT), w.out);
+  assert.equal(tg.posts.length, 1, "never refused");
 });
 
 test("restore.sh --telegram-test sends exactly one 'Alpha 测试消息' to the fake server and passes the exit code", async () => {

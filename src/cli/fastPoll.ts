@@ -11,11 +11,12 @@ import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { randomBytes } from "node:crypto";
 import type { Source } from "../types.ts";
-import type { TruthFile } from "../ingest/truthTrump.ts";
+import { TRUTH_FILE, type TrumpPost, type TruthFile, type TruthHttpCache, type Validators } from "../ingest/truthTrump.ts";
 import { DUE_SLACK_MS, dueSources, fastEligible, isOkStatus, minIntervalS, nextState, type FastPollState, type SourcePollState } from "../ingest/fastPolicy.ts";
 import type { PollRow } from "../ingest/pollOne.ts";
 
 export const FAST_STATE = "data/run/fast-poll-state.json";
+export const TRUTH_HTTP_CACHE = "data/run/truth-http-cache.json";
 export const TRUTH_MIN_S = 120, OFFICIAL_SKIP_MS = 30 * 60_000, FAST_TIMEOUT_MS = 10_000;
 export interface FastState { sources: FastPollState; truth?: SourcePollState; officialSkipUntil?: number }
 
@@ -26,10 +27,27 @@ export function loadFastState(p: string): FastState {
   } catch { /* missing or corrupt → fresh */ }
   return { sources: {} };
 }
-export function saveFastState(p: string, s: FastState): void {
+/** atomic JSON write: unique tmp name + rename */
+export function writeJsonAtomic(p: string, body: unknown): void {
   mkdirSync(dirname(p), { recursive: true });
   const tmp = `${p}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`;
-  writeFileSync(tmp, JSON.stringify(s) + "\n"); renameSync(tmp, p);
+  writeFileSync(tmp, JSON.stringify(body) + "\n"); renameSync(tmp, p);
+}
+export const saveFastState = (p: string, s: FastState): void => writeJsonAtomic(p, s);
+
+/**
+ * ETag/Last-Modified per Truth URL (atomic writes) for the fast tick's conditional requests; a 304 reuses the posts
+ * already in truth-trump.json. Corrupt/missing files → unconditional request. run.sh's trump.ts stays unconditional.
+ */
+export function truthHttpCache(cachePath = TRUTH_HTTP_CACHE, truthPath = TRUTH_FILE): TruthHttpCache {
+  const load = (): Record<string, Validators> => {
+    try { const j = JSON.parse(readFileSync(cachePath, "utf8")) as unknown; return j && typeof j === "object" && !Array.isArray(j) ? j as Record<string, Validators> : {}; } catch { return {}; }
+  };
+  return {
+    get: (url) => { const v = load()[url]; return v && typeof v === "object" ? { ...(typeof v.etag === "string" ? { etag: v.etag } : {}), ...(typeof v.lastModified === "string" ? { lastModified: v.lastModified } : {}) } : undefined; },
+    set: (url, v) => { try { writeJsonAtomic(cachePath, { ...load(), [url]: v }); } catch { /* cache is best effort */ } },
+    previous: () => { try { const d = (JSON.parse(readFileSync(truthPath, "utf8")) as Partial<TruthFile>).data; return Array.isArray(d) ? d as TrumpPost[] : []; } catch { return []; } },
+  };
 }
 
 /** Truth step bookkeeping (pure): status of the mirror/official result, 30-min official skip after a 403 */
@@ -91,7 +109,7 @@ if (import.meta.main) {
       const line = await runFastPoll({
         sources: loadSources().map((s) => (values.all ? { ...s, enabled: true } : s)),
         poll: (s) => pollOne(s, store, { timeoutMs: FAST_TIMEOUT_MS }),
-        truthFetch: values.truth ? (o) => runTrumpFetch({ skipOfficial: o.skipOfficial, timeoutMs: FAST_TIMEOUT_MS }) /* ≤ 2×10 s, keeps fast.sh under its 45 s cap */ : undefined,
+        truthFetch: values.truth ? (o) => runTrumpFetch({ skipOfficial: o.skipOfficial, timeoutMs: FAST_TIMEOUT_MS, cache: truthHttpCache() }) /* ≤ 2×10 s, keeps fast.sh under its 45 s cap */ : undefined,
         statePath: values.state!,
       });
       console.log(line);

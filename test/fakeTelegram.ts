@@ -1,6 +1,6 @@
 // Test helper: a fake Telegram Bot API on 127.0.0.1:<random port> (ALPHA_TELEGRAM_API_BASE). Never talks to Telegram.
 import { createServer, type Server } from "node:http";
-import { writeFileSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const FAKE_TOKEN = "123456789:AAFakeTokenFakeTokenFakeTokenFake_x";
@@ -47,6 +47,7 @@ export async function fakeTelegram(retryAfterS = 1): Promise<FakeTelegram> {
 /** env file with the fake credentials (never a real secret) inside `dir` (a test temp dir) */
 export function fakeEnvFile(dir: string): string {
   const p = join(dir, "telegram.env");
-  writeFileSync(p, `TELEGRAM_BOT_TOKEN=${FAKE_TOKEN}\nTELEGRAM_CHAT_ID=${FAKE_CHAT}\n`);
+  writeFileSync(p, `TELEGRAM_BOT_TOKEN=${FAKE_TOKEN}\nTELEGRAM_CHAT_ID=${FAKE_CHAT}\n`, { mode: 0o600 });
+  chmodSync(p, 0o600);
   return p;
 }

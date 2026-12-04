@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { dirname } from "node:path";
-import { advance, initAtEof, loadCursor, readNew, saveCursor, verify, type Cursor } from "./cursor.ts";
+import { advance, eofStart, initAtEof, loadCursor, readNew, saveCursor, verify, type Cursor } from "./cursor.ts";
 import { etShort, formatAlert } from "./format.ts";
 import { backoffMs, type SendResult } from "./telegram.ts";
 import { redact } from "./telegramEnv.ts";
@@ -84,7 +84,8 @@ export function ensureCursor(o: Pick<ProcessOpts, "jsonl" | "cursorPath" | "log"
   const now = o.now?.() ?? new Date();
   const l = loadCursor(o.cursorPath);
   if (l.cursor) { st.cursor = l.cursor; st.verified = false; return true; }
-  st.cursor = initAtEof(o.jsonl, now); st.verified = true; st.lastStat = statKey(o.jsonl);
+  const c = initAtEof(o.jsonl, now);
+  st.cursor = { ...c, eofStartAt: now.toISOString(), eofStartLine: c.lineCount }; st.verified = true; st.lastStat = statKey(o.jsonl);
   saveCursor(o.cursorPath, st.cursor);
   o.log(`${l.error ? `${l.error} → ` : "no cursor → "}start at EOF (line ${st.cursor.lineCount}, byte ${st.cursor.byteOffset}); nothing sent`);
   return false;
@@ -104,7 +105,7 @@ export async function processPending(o: ProcessOpts): Promise<ProcessResult> {
     const v = verify(o.jsonl, st.cursor!, now());
     st.lastStat = sk; st.verified = true;
     if (v.status !== "ok") {
-      st.cursor = v.cursor; saveCursor(o.cursorPath, v.cursor); st.progress.clear(); st.detected.clear();
+      st.cursor = v.status === "reset" ? { ...v.cursor, eofStartAt: now().toISOString(), eofStartLine: v.cursor.lineCount } : { ...v.cursor, ...eofStart(st.cursor!) }; saveCursor(o.cursorPath, st.cursor); st.progress.clear(); st.detected.clear();
       log(`cursor ${v.status}: ${v.reason}`);
       if (v.status === "reset") return { sent: 0, skipped: 0, pending: false, note: "reset" };
     }
