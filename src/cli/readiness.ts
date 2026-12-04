@@ -4,8 +4,7 @@
  * (term-structure backwardation, from the macro store) + high-impact release days (calendar/releases-YYYY.json).
  */
 import { defaultCapital } from "../config.ts";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { loadShockDates } from "../options/shockdates.ts";
 import { readiness, renderReadiness } from "../options/readiness.ts";

@@ -10,7 +10,7 @@
  * artifacts use readPath(): journal first, then the out-dir copy. One-time journal copy: npm run migrate:journal.
  */
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 export const journalDir = () => process.env.ALPHA_JOURNAL_DIR || "data/journal";
 export const DEFAULT_OUT_DIR = "data/reports";
@@ -25,17 +25,44 @@ export function readPath(journalRel: string, outRel = journalRel): string {
   return existsSync(j) || !existsSync(o) ? j : o;
 }
 const isDir = (p: string) => { try { return statSync(p).isDirectory(); } catch { return false; } };
-/** Remove leftover <dest>.migrating-* siblings (a crashed earlier copy). */
+/**
+ * Parse the pid encoded in a sibling temp name "<destBase>.migrating-<pid>".
+ * Returns null if the suffix is not a positive integer pid (so we never guess).
+ */
+export function migratingTempPid(name: string, destBase: string): number | null {
+  const prefix = `${destBase}.migrating-`;
+  if (!name.startsWith(prefix)) return null;
+  const suffix = name.slice(prefix.length);
+  if (!/^\d+$/.test(suffix)) return null;
+  const pid = Number(suffix);
+  return Number.isInteger(pid) && pid > 0 ? pid : null;
+}
+/** true if pid is this process, is alive, or kill(pid,0) is EPERM (exists, not ours). false only on ESRCH. */
+export function isPidLiveOrProtected(pid: number): boolean {
+  if (pid === process.pid) return true;
+  try { process.kill(pid, 0); return true; } catch (e) {
+    const code = (e as { code?: string }).code;
+    if (code === "ESRCH") return false;
+    return true; // keep on EPERM and any other error
+  }
+}
+/** Remove leftover <dest>.migrating-<pid> siblings whose pid is dead (ESRCH). Never deletes a live process's temp, an EPERM pid, or this process's own temp. */
 export function sweepMigratingTemps(to: string): void {
-  const dir = dirname(to), prefix = `${basename(to)}.migrating-`;
-  try { for (const name of readdirSync(dir)) if (name.startsWith(prefix)) rmSync(join(dir, name), { recursive: true, force: true }); } catch { /* dest parent missing */ }
+  const dir = dirname(to), base = basename(to);
+  try {
+    for (const name of readdirSync(dir)) {
+      const pid = migratingTempPid(name, base);
+      if (pid == null || isPidLiveOrProtected(pid)) continue;
+      rmSync(join(dir, name), { recursive: true, force: true });
+    }
+  } catch { /* dest parent missing */ }
 }
 /**
  * One-time copy (never a move) of the legacy data/out into data/reports, relative to `root`. Copies only when
  * ALPHA_OUT_DIR is unset/empty (an override never reaches into data/out), <root>/data/out is a directory and
  * <root>/data/reports does not exist (an existing dest, even empty, is never touched). Recursive, keeps timestamps;
  * data/out is left in place. Copies into a temp sibling and renames it into place, so a concurrent run or a crash never
- * leaves a half-copied dest. Orphan <dest>.migrating-* temps are swept at the start. Idempotent: once dest exists,
+ * leaves a half-copied dest. Orphan <dest>.migrating-<pid> temps whose pid is dead (ESRCH) are swept at the start; a live or EPERM pid, and this process's own temp, are left alone. Idempotent: once dest exists,
  * later calls return { copied: false }.
  */
 export function migrateLegacyOutDir(root = process.cwd()): { copied: boolean; from?: string; to?: string } {
@@ -85,9 +112,15 @@ export const cardRel = (id: string, ext: "md" | "json") => join("cards", `${id}.
 export const planRel = (dateEt: string) => join("plans", `${dateEt}.json`);
 export const flashRel = (name: string) => join("flash", name);
 
-/** atomic replace (tmp + rename). Migrates a leftover data/out once before creating any parent dirs. */
+/** true when `p` is under the default out dir (data/reports) and ALPHA_OUT_DIR is unset. */
+export function isDefaultOutTarget(p: string, root = process.cwd()): boolean {
+  if (process.env.ALPHA_OUT_DIR) return false;
+  const dest = resolve(root, DEFAULT_OUT_DIR), abs = resolve(root, p);
+  return abs === dest || abs.startsWith(dest + sep);
+}
+/** atomic replace (tmp + rename). Migrates a leftover data/out once, but only when the target is under the default out dir — journal writes are never blocked by a migrate failure. */
 export function writeAtomic(p: string, body: string): void {
-  ensureOutMigrated();
+  if (isDefaultOutTarget(p)) ensureOutMigrated();
   mkdirSync(dirname(p), { recursive: true }); writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p);
 }
 /** append-only history: never opens the file for truncation */

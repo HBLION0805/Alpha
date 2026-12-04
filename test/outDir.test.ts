@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync, existsSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
-import { migrateLegacyOutDir, outDir, outPath, writeAtomic, ensureOutMigrated, readOutPath, resetOutMigrationForTests } from "../src/storage/paths.ts";
+import { migrateLegacyOutDir, outDir, outPath, writeAtomic, ensureOutMigrated, readOutPath, resetOutMigrationForTests, migratingTempPid, isPidLiveOrProtected } from "../src/storage/paths.ts";
 const execFileAsync = promisify(execFile);
 
 const REPO = new URL("..", import.meta.url).pathname;
@@ -25,6 +25,18 @@ const legacy = () => {
   const old = new Date("2026-12-04T12:30:00Z"); utimesSync(join(root, "data/out", BRIEF), old, old);
 };
 const tree = (d: string): string[] => readdirSync(d, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => join(e.parentPath, e.name).slice(d.length + 1)).sort();
+
+/** Spawn a process, wait for it to exit, and return its pid — a pid that is actually dead (ESRCH). Never uses 1. */
+const deadPid = (): number => {
+  const r = spawnSync(process.execPath, ["-e", "process.exit(0)"], { stdio: "ignore" });
+  const pid = r.pid;
+  if (pid == null || pid === 1) throw new Error(`could not obtain a dead pid (got ${pid})`);
+  try { process.kill(pid, 0); throw new Error(`pid ${pid} still alive`); } catch (e) {
+    if ((e as { code?: string }).code !== "ESRCH") throw e;
+  }
+  return pid;
+};
+
 
 describe("outDir", { concurrency: 1 }, () => {
 
@@ -114,9 +126,23 @@ test("no hard-coded data/out defaults left in CLIs / src / run.sh (use outPath /
 });
 
 
-test("migrateLegacyOutDir: sweeps leftover data/reports.migrating-* temps, then copies", () => {
+test("migratingTempPid: only a positive integer suffix is a pid", () => {
+  assert.equal(migratingTempPid("reports.migrating-123", "reports"), 123);
+  assert.equal(migratingTempPid("reports.migrating-0", "reports"), null);
+  assert.equal(migratingTempPid("reports.migrating-abc", "reports"), null);
+  assert.equal(migratingTempPid("reports.migrating-12-3", "reports"), null);
+  assert.equal(migratingTempPid("other.migrating-123", "reports"), null);
+  const d = deadPid();
+  assert.notEqual(d, 1);
+  assert.equal(isPidLiveOrProtected(d), false);
+  assert.equal(isPidLiveOrProtected(process.pid), true);
+});
+
+test("migrateLegacyOutDir: sweeps leftover temps of clearly dead pids, then copies", () => {
   legacy();
-  const orphanDir = join(root, "data/reports.migrating-1"), orphanFile = join(root, "data/reports.migrating-99999");
+  const a = deadPid(), b = deadPid();
+  assert.notEqual(a, 1); assert.notEqual(b, 1);
+  const orphanDir = join(root, `data/reports.migrating-${a}`), orphanFile = join(root, `data/reports.migrating-${b}`);
   mkdirSync(join(orphanDir, "junk"), { recursive: true }); writeFileSync(join(orphanDir, "junk/x"), "stale");
   writeFileSync(orphanFile, "stale file");
   assert.equal(migrateLegacyOutDir(root).copied, true);
@@ -125,11 +151,13 @@ test("migrateLegacyOutDir: sweeps leftover data/reports.migrating-* temps, then 
   assert.ok(existsSync(join(root, "data/reports", BRIEF)));
 });
 
-test("migrateLegacyOutDir: sweeps leftover temps even when dest already exists (no copy)", () => {
+test("migrateLegacyOutDir: sweeps leftover temps of a dead pid even when dest already exists (no copy)", () => {
   legacy(); mkdirSync(join(root, "data/reports"));
-  writeFileSync(join(root, "data/reports.migrating-7"), "stale");
+  const pid = deadPid(); assert.notEqual(pid, 1);
+  const orphan = join(root, `data/reports.migrating-${pid}`);
+  writeFileSync(orphan, "stale");
   assert.deepEqual(migrateLegacyOutDir(root), { copied: false });
-  assert.ok(!existsSync(join(root, "data/reports.migrating-7")));
+  assert.ok(!existsSync(orphan));
   assert.deepEqual(readdirSync(join(root, "data/reports")), []);
 });
 
@@ -240,4 +268,71 @@ test("run.sh / job.sh / restore.sh mkdir the default dest only through ensure_ou
     assert.doesNotMatch(sh, /mkdir -p "\$OUT"/, f);
   }
 });
+
+test("sweep: a live child's migrating temp survives a concurrent migrate", async () => {
+  legacy();
+  const script = join(root, "hold-temp.mjs");
+  writeFileSync(script, [
+    'import { mkdirSync, writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    `const tmp = join(${JSON.stringify(root)}, "data", "reports.migrating-" + process.pid);`,
+    "mkdirSync(tmp, { recursive: true });",
+    'writeFileSync(join(tmp, "held"), "live");',
+    'process.stdout.write("ready");',
+    "setInterval(() => {}, 1e6);",
+  ].join("\n"));
+  const child = spawn(process.execPath, [script], { stdio: ["ignore", "pipe", "pipe"] });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let err = "";
+      child.stderr!.on("data", (b: Buffer) => { err += String(b); });
+      const t = setTimeout(() => reject(new Error(`child did not start: ${err}`)), 8_000);
+      child.stdout!.on("data", (b: Buffer) => { if (String(b).includes("ready")) { clearTimeout(t); resolve(); } });
+      child.on("error", reject);
+      child.on("exit", (c) => { clearTimeout(t); reject(new Error(`child exited early ${c}: ${err}`)); });
+    });
+    const pid = child.pid!;
+    assert.notEqual(pid, 1);
+    const liveTmp = join(root, "data", `reports.migrating-${pid}`);
+    assert.ok(existsSync(join(liveTmp, "held")));
+    assert.equal(migrateLegacyOutDir(root).copied, true);
+    assert.ok(existsSync(join(liveTmp, "held")), "live pid temp must not be swept");
+    assert.equal(readFileSync(join(liveTmp, "held"), "utf8"), "live");
+    assert.ok(existsSync(join(root, "data/reports", BRIEF)));
+  } finally {
+    if (child.pid) try { process.kill(child.pid, "SIGKILL"); } catch { /* already gone */ }
+    await new Promise<void>((r) => { if (child.exitCode != null || child.signalCode) r(); else child.once("close", () => r()); });
+  }
+});
+
+test("writeAtomic: a failed migrate does not block a journal write", () => {
+  legacy(); process.chdir(root);
+  chmodSync(join(root, "data"), 0o555);
+  resetOutMigrationForTests();
+  const jp = join(root, "journal/plans/x.json");
+  writeAtomic(jp, "ok\n");
+  assert.equal(readFileSync(jp, "utf8"), "ok\n");
+  assert.ok(!existsSync(join(root, "data/reports")), "journal write must not mkdir or migrate the out dir");
+  assert.throws(() => writeAtomic(outPath("fresh.md"), "new\n"), "out-dir writes still migrate and fail while data/ is not writable");
+  chmodSync(join(root, "data"), 0o755);
+});
+
+test("brief.ts writes futures/macro/scenario state to outPath, not a legacy readOutPath", () => {
+  const src = readFileSync(join(REPO, "src/cli/brief.ts"), "utf8");
+  assert.match(src, /write\(outPath\("futures-front\.json"\)/);
+  assert.match(src, /write\(outPath\("macro-latest\.json"\)/);
+  assert.match(src, /write\(outPath\("scenarios-latest\.json"\)/);
+  assert.doesNotMatch(src, /write\(futStatePath/);
+  assert.doesNotMatch(src, /write\(prevMacroF/);
+  assert.doesNotMatch(src, /write\(scPath/);
+});
+
+test("shadow.ts reads the default ledger and brief through readOutPath, writes the ledger to outPath", () => {
+  const src = readFileSync(join(REPO, "src/cli/shadow.ts"), "utf8");
+  assert.match(src, /readOutPath\("shadow", "ledger\.json"\)/);
+  assert.match(src, /readOutPath\("brief-latest\.json"\)/);
+  assert.match(src, /writeAtomic\(path,/);
+  assert.match(src, /default: outPath\("shadow", "ledger\.json"\)/);
+});
+
 });

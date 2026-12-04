@@ -9,7 +9,7 @@ import { rhCompareSection, rhGexConfig } from "../options/gexRhStore.ts";
 import { planId } from "../options/planlink.ts";
 import { defaultCapital } from "../config.ts";
 import { withOpex } from "../macro/opex.ts";
-import { writeFileSync, renameSync, mkdirSync, readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parseInput, CalendarFileSchema, EarningsSchema } from "../adapters/schemas.ts";
@@ -254,12 +254,12 @@ const write = writeAtomic;
 write(values.out, res.md);
 // dated archive of the premarket (07:00–09:29 ET) / close (16:00–18:59 ET) brief; brief-latest.md is still the one to send
 const archive = briefArchivePath(now, dirname(values.out)); if (archive) write(archive, res.md);
-if (!values.offline) write(futStatePath, JSON.stringify(futState, null, 2) + "\n");
+if (!values.offline) write(outPath("futures-front.json"), JSON.stringify(futState, null, 2) + "\n");
 const planDate = now.toLocaleDateString("en-CA", { timeZone: "America/New_York" }), planItems = planOut.map((c) => ({ ...c, id: planId(planDate, c) }));
 // §2.1 plan also kept in the persistent journal (<journal>/plans/<date>.json) — brief-latest.json is regenerable output
 savePlanDay({ date: planDate, generatedAt: now.toISOString(), verdict: res.verdict, plan: planItems });
 write(values.out.replace(/\.md$/, ".json"), JSON.stringify({ generatedAt: now.toISOString(), verdict: res.verdict, reasons: res.reasons, leader: sc.leader, previousLeader, scenarioChanged: sc.changed, plan: planItems, gex: gex.map((g) => (g.ok ? { symbol: g.symbol, net: Math.round(g.net), flip: g.flip, callWall: g.callWall, putWall: g.putWall, maxPain: g.maxPain, asOfUtc: g.asOfUtc } : { symbol: g.symbol, error: g.error })), matrix: { best: mx.best.map((b) => b.id), matches: mx.matches, unknown: mx.unknown }, alarms: pm.alarms, futures: Object.fromEntries(Object.entries(futSame).map(([k, v]) => [k, v ? { contract: v.contract, pct1: v.pct1, rolled: v.rolled, label: v.label } : null])), liquidity: liq ? { status: liq.status, label: liq.label, alerts: liq.alerts, asOf: liq.now.date } : null, sleep: sleepJson(sleep), todayReleases, deadCat: { ...deadCatJson(dc, { ...data, ...dcData }), mentorLevels: levelsJson(mlv) }, paperGate: gate, mentorSignals: mentorSignalsJson(msig), fundFlow: { label: fw.label, votes: fw.votes }, oilVix: { fast: pm.oilVix.fast, driver: pm.oilVix.driver, vix: pm.oilVix.vix.label }, failed }, null, 2) + "\n");
-write(prevMacroF, JSON.stringify(macro, null, 2) + "\n");
-write(scPath, JSON.stringify({ generatedAt: now.toISOString(), leader: sc.leader, previousLeader, changed: sc.changed }, null, 2) + "\n");
+write(outPath("macro-latest.json"), JSON.stringify(macro, null, 2) + "\n");
+write(outPath("scenarios-latest.json"), JSON.stringify({ generatedAt: now.toISOString(), leader: sc.leader, previousLeader, changed: sc.changed }, null, 2) + "\n");
 process.stdout.write(res.md + "\n");
 console.error(`[brief] ${res.verdict} · paper gate ${gate.decision}${gate.card ? ` ${gate.card.ticker} ${gate.card.side} $${gate.card.riskUsd}` : ""} · leader ${sc.leader ?? "none"}${sc.changed ? ` (was ${previousLeader})` : ""} · ${pm.alarms.length} alarm(s) · ${fetchCount()} daily series fetched once · ${Object.keys(failed).length} failed → ${values.out}${archive ? ` + ${archive}` : ""}`);

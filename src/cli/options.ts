@@ -6,7 +6,7 @@
  * chain.json = normalized chain (see test/fixtures/spy-chain-robinhood-2026-10-14.json). Build it from saved Robinhood
  * MCP output with: npm run options -- --rh-instruments a.json,b.json --rh-quotes q.json --spot 769.6 --symbol SPY --write-chain chain.json
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { dirname } from "node:path";
 import { parseArgs } from "node:util";
 import { parseInput, CalendarFileSchema, ProposalSchema } from "../adapters/schemas.ts";

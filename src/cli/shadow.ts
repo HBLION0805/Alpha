@@ -5,20 +5,20 @@
  * (≥16:00 ET) brief; a bar for today waits until that brief exists. Read-only data (Yahoo daily bars + brief-latest.json); no broker calls.
  * Never touches the paper journal; never counted toward readiness, caps or sins. Spec: docs/SHADOW_TRACKS.md.
  */
-import { existsSync, readFileSync, writeFileSync, mkdirSync, renameSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { loadMajorEvents } from "../options/majorEvents.ts";
 import { newLedger, processBars, shadowReport, type Bar, type DayInput, type Ledger } from "../shadow/engine.ts";
-import { outPath, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
+import { outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: { ledger: { type: "string", default: outPath("shadow", "ledger.json") }, brief: { type: "string", default: outPath("brief-latest.json") }, now: { type: "string" } } });
-ensureOutMigrated();
 const path = values.ledger!, now = values.now ? new Date(values.now) : new Date();
+const ledgerRead = path === outPath("shadow", "ledger.json") ? readOutPath("shadow", "ledger.json") : path;
+const briefPath = values.brief === outPath("brief-latest.json") ? readOutPath("brief-latest.json") : values.brief!;
 const etDay = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 const etHm = (d: Date) => d.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit" });
-const load = (): Ledger | null => (existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : null);
+const load = (): Ledger | null => (existsSync(ledgerRead) ? JSON.parse(readFileSync(ledgerRead, "utf8")) : null);
 const save = (L: Ledger) => writeAtomic(path, JSON.stringify(L, null, 1) + "\n");
 
 if (positionals[0] === "report") {
@@ -32,7 +32,7 @@ const today = etDay(now), afterClose = etHm(now) >= "16:10";
 const bars: Bar[] = (await yahooDaily("SPY", 420)).filter((b) => b.t < today || (b.t === today && afterClose)).map(({ t, o, h, l, c }) => ({ t, o, h, l, c }));
 if (bars.length < 210) { process.stderr.write(`[shadow] SPY 日线不足（${bars.length}）→ 不处理\n`); process.exit(1); }
 // the day's leader snapshot: only a brief generated after the close of that ET day counts (the 16:30 run)
-const brief = existsSync(values.brief!) ? JSON.parse(readFileSync(values.brief!, "utf8")) as { generatedAt: string; verdict?: string; leader?: string | null } : null;
+const brief = existsSync(briefPath) ? JSON.parse(readFileSync(briefPath, "utf8")) as { generatedAt: string; verdict?: string; leader?: string | null } : null;
 const bDay = brief ? etDay(new Date(brief.generatedAt)) : null, bPost = brief ? etHm(new Date(brief.generatedAt)) >= "16:00" : false;
 const days: Record<string, DayInput> = {};
 if (brief && bPost && bDay) {

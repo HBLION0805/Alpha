@@ -12,7 +12,7 @@ import { loadLevels } from "../macro/mentorLevels.ts";
 import { loadPhases, marketPhase } from "../macro/marketPhase.ts";
 import { STOCK_LONG_RE } from "../review/mentor.ts";
 import { parseArgs } from "node:util";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { buildCard, renderCard, type Quote } from "../review/card.ts";
 import { cardOrderBlock, renderOrderBlock, reservedRiskUsd } from "../review/orderBlock.ts";
 import { fetchCboeRaw, gexFromRaw, cboeQuotes } from "../options/gex.ts";
@@ -25,7 +25,6 @@ import { loadEarningsBook, nextEarnings } from "../options/earningsStore.ts";
 import { loadFedSpeakers } from "../ingest/fedSpeakers.ts";
 import { SECTOR_OF, BROAD_ETFS } from "../options/shortside.ts";
 import { cardRel, journalPath, outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
-import { dirname } from "node:path";
 
 const { values } = parseArgs({ options: { sym: { type: "string" }, dir: { type: "string" }, structure: { type: "string" }, legs: { type: "string" }, exp: { type: "string" },
   thesis: { type: "string" }, invalidation: { type: "string" }, sector: { type: "string" }, "squeeze-check": { type: "string" }, horizon: { type: "string" }, confidence: { type: "string" }, "tech-entry": { type: "boolean" }, shares: { type: "string" }, save: { type: "boolean" }, out: { type: "string" }, journal: { type: "string", default: journalPath("paper.json") } } });

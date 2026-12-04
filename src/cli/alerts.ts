@@ -1,6 +1,5 @@
 /** Emit only NEW (or escalated) high-score clusters since the last run. State lives in SQLite (alerts tables). */
-import { writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { loadSources } from "../sources.ts";
 import { Store } from "../store.ts";

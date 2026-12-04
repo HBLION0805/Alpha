@@ -2,7 +2,7 @@
  *  + a copy at <outDir()>/flash-<slot>-<YYYY-MM-DD>.json (regenerable; QA C2 checks it).
  *  Market quotes from Yahoo (per-symbol failures recorded, never invented); releases from calendar/releases-<year>.json + BLS ECI list. */
 import { parseArgs } from "node:util";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { yahooQuote } from "../adapters/yahoo.ts";
 import { eciEvents, type CalendarEvent } from "../ingest/officialCalendar.ts";
 import { etDate } from "../macro/nyse.ts";

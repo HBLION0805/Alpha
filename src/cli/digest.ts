@@ -1,6 +1,5 @@
 import { ALARM_SOURCES } from "../alerts.ts";
-import { writeFileSync, renameSync, mkdirSync, readFileSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { parseInput, CalendarFileSchema } from "../adapters/schemas.ts";
 import { loadSources } from "../sources.ts";
@@ -10,9 +9,8 @@ import { rank } from "../score.ts";
 import { renderDigest } from "../digest.ts";
 import { renderMacro } from "../macro/render.ts";
 import type { MacroReport } from "../macro/build.ts";
-import { statSync } from "node:fs";
 import { fetchReleaseCalendar, upcoming, type CalendarEvent } from "../ingest/officialCalendar.ts";
-import { outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
+import { readOutPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({
   options: { hours: { type: "string", default: "24" }, top: { type: "string", default: "15" }, out: { type: "string" }, "no-calendar": { type: "boolean" }, threshold: { type: "string", default: "60" } },

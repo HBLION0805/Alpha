@@ -1,7 +1,6 @@
 /** npm run review [-- --date YYYY-MM-DD | --week] [--journal data/journal/paper.json] → <outDir()>/review-<date>.md (default data/reports) */
 import { parseArgs } from "node:util";
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync } from "node:fs";
 import { renderReview } from "../options/reviewreport.ts";
 import { weeklyReport } from "../options/weekly.ts";
 import { readiness } from "../options/readiness.ts";

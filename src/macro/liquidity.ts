@@ -3,8 +3,7 @@
  * FLAG ONLY: one status label, never a trade signal, never changes the brief verdict. Rules: docs/LIQUIDITY_WATCH.md.
  * Pure part: liquidityWatch(data, now) / renderLiquidity(). Fetch part: fetchLiquidity() (FRED / Yahoo / Coinbase, cached, failures → 数据不可用).
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync } from "node:fs";
 import { parseFredCsv, type Obs } from "./fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { USER_AGENT } from "../ingest/rss.ts";

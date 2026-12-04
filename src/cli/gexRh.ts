@@ -12,8 +12,8 @@
  *     only point it at a trusted module exposing exactly those read methods.
  *   --show [--offline]   §5.1 CBOE (skipped offline) + §5.1b side-by-side; writes <outDir()>/gex-rh-latest.json
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { expirationsFromChain, type ChainSource } from "../options/chainRefresh.ts";

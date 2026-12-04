@@ -7,7 +7,7 @@
  * Output: <out>/<date>/<mode>[-<slot>].md. Never places orders; Robinhood/Alpaca are not called.
  */
 import { parseArgs } from "node:util";
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fetchMany, type ChartResult } from "../adapters/yahooChart.ts";
 import { outDir, journalDir, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
 import { defaultCapital } from "../config.ts";

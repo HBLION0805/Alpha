@@ -3,8 +3,8 @@
  * npm run levels -- --tickers SPY,QQQ,IWM [--in data/in] [--out data/reports/levels-latest.md]
  *   (reference mode: data/in/<T>-bars.json from Robinhood get_equity_historicals, Yahoo fallback → prior day, weekly, SMA, pivots, Fib)
  */
-import { readFileSync, writeFileSync, renameSync, mkdirSync } from "node:fs";
-import { basename, dirname } from "node:path";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
 import { parseArgs } from "node:util";
 import { DEFAULT_LEVELS, computeLevels, parseBars, renderLevels, referenceLevels, renderReferenceLevels } from "../levels.ts";
 import { loadDailyBars } from "../adapters/bars.ts";

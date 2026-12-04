@@ -7,7 +7,7 @@
  * Output: <outDir()>/crisis-path-latest.md / .json and a dated copy <outDir()>/crisis-path-YYYY-MM-DD.md (default data/reports).
  */
 import { parseArgs } from "node:util";
-import { writeFileSync, mkdirSync } from "node:fs";
+import { writeFileSync } from "node:fs";
 import { fetchDaily, type Obs } from "../macro/fetch.ts";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { wtiFront, frontContinuous } from "../macro/wtiFront.ts";
