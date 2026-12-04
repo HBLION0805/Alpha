@@ -31,10 +31,10 @@ export interface UaConfig {
   groupMinPremium: number; topStrikes: number;
 }
 export const DEFAULT_UA: UaConfig = {
-  minVolume: 1000, minPremium: 25_000, minOi: 10, ratioOiFloor: 100, minRatio: 5,
+  minVolume: 1000, minPremium: 100_000, minOi: 10, ratioOiFloor: 100, minRatio: 5,
   localWindowPct: 0.015, minLocalShare: 0.7, minExpiryShare: 0.65, churnOppVolRatio: 0.5,
   sameDay: "exclude", sameDayExtremeVolume: 20_000, sameDayExtremePremium: 5_000_000, sameDayMinShare: 0.85,
-  groupMinPremium: 50_000, topStrikes: 3,
+  groupMinPremium: 100_000, topStrikes: 3,
 };
 export const UA_CONFIG_PATH = "config/unusual-activity.json";
 /** config/unusual-activity.json overlays the defaults; unknown or invalid fields are ignored and returned in `warnings` (never throws). */
