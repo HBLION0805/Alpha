@@ -6,7 +6,7 @@
 #        ALPHA_JOURNAL_DIR  journal dir (default data/journal), same as run.sh
 # Does:  fast.lock → gate (same NYSE calendar as the `poll` job) → data/.run.lock → src/cli/fastPoll.ts --truth (due sources
 #        only, src/ingest/fastPolicy.ts) → src/cli/alerts.ts --jsonl (new alerts appended to alerts.jsonl; NO --out:
-#        data/out/alerts-latest.md stays owned by run.sh) → log. Worst case 45+5 + 40+5 s + gate < 100 s.
+#        $OUT/alerts-latest.md (default data/reports/, via outPath()) stays owned by run.sh) → log. Worst case 45+5 + 40+5 s + gate < 100 s.
 # Log:   $ALPHA_DIR/data/logs/fast-YYYYMMDD.log (ET date). Exit 0 = ran or deliberately skipped; 1 = a step failed;
 #        130/143 = interrupted by SIGINT/SIGTERM.
 # Test-only hook: ALPHA_GATE_NOW  ISO timestamp passed to scripts/schedule-gate.ts as `--now`.

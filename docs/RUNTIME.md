@@ -160,7 +160,7 @@ C4 的日线缓存每个交易日都会过期一天，所以调度程序每个�
 scripts/telegram-notifier.ts（常驻，scripts/notifier.sh 管理）◄──────────────────────────┘ ──► Telegram sendMessage
 ```
 
-- `fast.sh`：工作日 07:01–19:59 ET 的**奇数分钟**（crontab `1-59/2 7-19 * * 1-5`），所以永远不会和 `run-0730`/`poll`/`close`（都在 :00/:30）同一分钟触发。闸门与 `poll` 相同（NYSE 交易日；周末、节假日记 `SKIP gate: …`）。日志 `data/logs/fast-YYYYMMDD.log`，每次一行 `done fast=<ms> alerts=<ms> total=<ms>`。`alerts.ts` **不带 `--out`**：`data/out/alerts-latest.md` 仍只由 `run.sh` 写。最坏耗时 45+5 + 40+5 秒 + 闸门，< 100 秒。
+- `fast.sh`：工作日 07:01–19:59 ET 的**奇数分钟**（crontab `1-59/2 7-19 * * 1-5`），所以永远不会和 `run-0730`/`poll`/`close`（都在 :00/:30）同一分钟触发。闸门与 `poll` 相同（NYSE 交易日；周末、节假日记 `SKIP gate: …`）。日志 `data/logs/fast-YYYYMMDD.log`，每次一行 `done fast=<ms> alerts=<ms> total=<ms>`。`alerts.ts` **不带 `--out`**：`alerts-latest.md`（`$OUT`，默认 `data/reports/`） 仍只由 `run.sh` 写。最坏耗时 45+5 + 40+5 秒 + 闸门，< 100 秒。
 - `run.sh`（每 30 分钟）照旧：全部源、简报、`alerts.ts --out … --jsonl …`。fast tick 只是让新闻更早进库、更早成为警报。
 
 ### 锁：为什么 `run.sh` 永远不会因为 fast tick 被跳过
