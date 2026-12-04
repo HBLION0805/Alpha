@@ -320,7 +320,9 @@ export function ladderHoles(ks: number[]): number[] {
 }
 const isActive = (i: Inst) => i.state == null || i.state === "active";
 const edgeMiss = (e: string, t: string, ks: number[], lo: number, hi: number): string | null => {
-  const f = (x: number) => +x.toFixed(2), miss = [...(ks.some((k) => k <= lo) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi) ? [] : [["上沿", f(hi)]])];
+  // half-cent slack: spot*(1±window) can land a hair past an exact edge (100×1.1 === 110.00000000000001)
+  const f = (x: number) => +x.toFixed(2), eps = 0.005;
+  const miss = [...(ks.some((k) => k <= lo + eps) ? [] : [["下沿", f(lo)]]), ...(ks.some((k) => k >= hi - eps) ? [] : [["上沿", f(hi)]])];
   return miss.length ? `${e} ${t} 行权价未覆盖到${miss.map((m) => m[0]).join("/")} ${miss.map((m) => m[1]).join("/")}` : null;
 };
 /** Listing-only edge check (before any quote is fetched): per planned expiry × right, does the listing reach both band edges? */
