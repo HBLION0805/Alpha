@@ -1,0 +1,54 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { matches, nextFire, parseCrontab, wallClock } from "../scripts/lib/cron.ts";
+
+const iso = (d: Date | null) => d?.toISOString() ?? null;
+const ET = "America/New_York";
+
+test("parse: fields, steps, ranges, dow 7=Sunday, CRON_TZ and env lines, command keeps spaces", () => {
+  const ct = parseCrontab("CRON_TZ=America/New_York\nFOO=bar\n# c\n*/15 8-9 * * 1-5 bash scripts/job.sh x --flag\n0 20 * * 0,7 echo hi\n");
+  assert.equal(ct.tz, ET); assert.deepEqual(ct.env, { FOO: "bar" }); assert.equal(ct.jobs.length, 2);
+  assert.deepEqual([...ct.jobs[0]!.minute], [0, 15, 30, 45]); assert.deepEqual([...ct.jobs[0]!.hour], [8, 9]);
+  assert.equal(ct.jobs[0]!.command, "bash scripts/job.sh x --flag"); assert.equal(ct.jobs[0]!.name, "x");
+  assert.deepEqual([...ct.jobs[1]!.dow], [0]);
+});
+
+test("parse: rejects macros, short lines, out-of-range and bad steps", () => {
+  for (const bad of ["@reboot echo", "1 2 3 4", "60 * * * * x", "* 24 * * * x", "*/0 * * * * x", "5-1 * * * * x", "* * * * 8 x"]) assert.throws(() => parseCrontab(bad), /crontab|field|range|step/, bad);
+});
+
+test("ET wall clock: 08:25 ET is 13:25Z in winter (EST) and 12:25Z in summer (EDT); weekdays only", () => {
+  const j = parseCrontab("25 8 * * 1-5 x").jobs[0]!;
+  assert.equal(matches(j, wallClock(new Date("2026-12-04T13:25:00Z"), ET)), true);
+  assert.equal(matches(j, wallClock(new Date("2026-12-04T12:25:00Z"), ET)), false);
+  assert.equal(matches(j, wallClock(new Date("2026-07-02T12:25:00Z"), ET)), true);
+  assert.equal(matches(j, wallClock(new Date("2026-12-05T13:25:00Z"), ET)), false); // Saturday
+});
+
+test("nextFire across weekend and the March DST change (Fri 16:30 → Mon 07:30 stays 07:30 ET)", () => {
+  const j = parseCrontab("30 7 * * 1-5 x").jobs[0]!;
+  assert.equal(iso(nextFire(j, ET, new Date("2026-12-04T22:00:00Z"))), "2026-12-07T12:30:00.000Z");
+  assert.equal(iso(nextFire(j, ET, new Date("2026-03-06T22:00:00Z"))), "2026-03-09T11:30:00.000Z"); // Mon 03-09 is EDT
+  assert.equal(nextFire(parseCrontab("0 0 31 2 * x").jobs[0]!, ET, new Date("2026-01-01T00:00:00Z"), 60), null);
+});
+
+test("dom+dow both restricted → either may match (classic cron)", () => {
+  const j = parseCrontab("0 12 1 * 5 x").jobs[0]!;
+  assert.equal(matches(j, wallClock(new Date("2026-12-04T17:00:00Z"), ET)), true); // Friday the 4th
+  assert.equal(matches(j, wallClock(new Date("2026-12-01T17:00:00Z"), ET)), true); // Tuesday the 1st
+  assert.equal(matches(j, wallClock(new Date("2026-12-02T17:00:00Z"), ET)), false);
+});
+
+test("scripts/alpha.crontab parses and has every job the runtime needs, each with a job.sh name", () => {
+  const ct = parseCrontab(readFileSync("scripts/alpha.crontab", "utf8"));
+  assert.equal(ct.tz, ET);
+  const names = new Set(ct.jobs.map((j) => j.name));
+  for (const n of ["run-0730", "poll", "bars", "premarket", "flash-0830", "flash-0900", "intraday-1030", "intraday-1530", "close", "overnight"]) assert.ok(names.has(n), n);
+  const at = (name: string) => ct.jobs.filter((j) => j.name === name).map((j) => iso(nextFire(j, ET, new Date("2026-12-03T05:00:00Z"))));
+  assert.deepEqual(at("premarket"), ["2026-12-03T13:25:00.000Z"]);
+  assert.deepEqual(at("overnight"), ["2026-12-04T01:00:00.000Z"]); // Thu 20:00 ET
+  const overnight = ct.jobs.find((j) => j.name === "overnight")!;
+  assert.equal(matches(overnight, wallClock(new Date("2026-12-05T01:00:00Z"), ET)), false); // Fri 20:00: not scheduled
+  assert.equal(matches(overnight, wallClock(new Date("2026-12-07T01:00:00Z"), ET)), true); // Sun 20:00 ET
+});

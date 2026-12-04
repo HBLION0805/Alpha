@@ -10,6 +10,8 @@
 
 ## 什么时候跑什么
 
+> 2026-12-04 起所有定时任务由 box 上的调度程序直接跑（不经聊天 routine）：时间表、reset 恢复、日志见 [docs/RUNTIME.md](docs/RUNTIME.md)。下表是各步骤的内容；监控循环三种简报见 [docs/MONITORING_CYCLE.md](docs/MONITORING_CYCLE.md)。
+
 | 时间（ET，工作日） | 内容 |
 |---|---|
 | 每 30 分钟（routine `alpha-2`，08:00–18:30） | `scripts/run.sh`：抓新闻 → 新警报 → 刷新简报 → 发消息给用户 |
@@ -67,5 +69,6 @@ npm run validate     # typecheck + 测试
 
 ## 文档
 
+- 运行时与定时任务：[docs/RUNTIME.md](docs/RUNTIME.md)
 - 进度与范围：[docs/PROGRESS.md](docs/PROGRESS.md)
 - 开源审计：[docs/OSS_AUDIT.md](docs/OSS_AUDIT.md)

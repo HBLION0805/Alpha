@@ -1,0 +1,24 @@
+# Alpha scheduled runs (docs/RUNTIME.md). Read by scripts/scheduler.ts (no cron/systemd on the box); also valid for a real
+# cron that honors CRON_TZ. Every wall-clock field below is ET. job.sh gates on the NYSE / release calendar (holidays,
+# early close, 08:30-release days) and takes a per-job lock, so these lines can stay simple and unconditional.
+CRON_TZ=America/New_York
+
+# m  h     dom mon dow  command
+# 07:30 daily brief (premarket archive data/out/briefs/…_premarket.md + volume), then news/alert poll every 30 min 08:00–18:30
+30 7     * * 1-5  bash scripts/job.sh run-0730
+0  8-18  * * 1-5  bash scripts/job.sh poll
+30 8-15  * * 1-5  bash scripts/job.sh poll
+30 17-18 * * 1-5  bash scripts/job.sh poll
+# 16:30 close: run.sh → close brief archive, shadow tracks, paper mark/expire, review
+30 16    * * 1-5  bash scripts/job.sh close
+# 17:10 refresh the watchlist daily-bar cache through today's close (QA C4: last bar ≤ 1 trading day old); skips files already fresh
+10 17    * * 1-5  bash scripts/job.sh bars
+# monitoring cycle (npm run alpha …)
+25 8     * * 1-5  bash scripts/job.sh premarket
+30 10    * * 1-5  bash scripts/job.sh intraday-1030
+30 15    * * 1-5  bash scripts/job.sh intraday-1530
+# 08:30 / 09:00 data flash — job.sh runs it only on days with an 08:30 ET release (QA C2)
+30 8     * * 1-5  bash scripts/job.sh flash-0830
+0  9     * * 1-5  bash scripts/job.sh flash-0900
+# overnight, Sun–Thu 20:00 (job.sh skips when the next day is not a trading day)
+0  20    * * 0-4  bash scripts/job.sh overnight
