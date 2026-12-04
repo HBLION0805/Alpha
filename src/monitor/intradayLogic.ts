@@ -5,6 +5,7 @@
 import type { ChartBar, ChartResult } from "../adapters/yahooChart.ts";
 import { chg } from "./fmt.ts";
 import type { PremarketSummary } from "./types.ts";
+import { outPath } from "../storage/paths.ts";
 
 export const OFFENSE = ["SMH", "XLK", "XLY", "XLF", "XLI", "ITB"], DEFENSE = ["XLU", "XLV", "XLP"];
 export interface CardStatusCard { symbol: string; direction: "多" | "空"; horizon: "交易" | "投资"; entry: [number, number]; stop: number | null; t1: number; t2: number }
@@ -104,7 +105,7 @@ export function roundLevels(price: number, step: number): { below: [number, numb
 
 /** premarket pack cards, or the Chinese reason there are none */
 export function cardsOf(pm: PremarketSummary | null): CardStatusCard[] | string {
-  if (!pm) return "今天没有盘前 summary（data/out/<date>/premarket.json），无卡片可对照";
+  if (!pm) return `今天没有盘前 summary（${outPath("<date>", "premarket.json")}），无卡片可对照`;
   return pm.pack.kind === "NO_TRADE" ? "盘前为 NO_TRADE，无卡片" : pm.pack.cards;
 }
 

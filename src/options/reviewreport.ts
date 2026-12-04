@@ -1,6 +1,6 @@
 /**
  * Review report (plan P2 #9): per-trade cards and a period summary.
- * Output: data/out/review-YYYY-MM-DD.md (`npm run review`; `--week` = last 7 days).
+ * Output: <outDir()>/review-YYYY-MM-DD.md (default data/reports) (`npm run review`; `--week` = last 7 days).
  */
 import { dailyRiskCapUsd, equityAtStartOf, newRiskOpened } from "./riskCap.ts";
 import type { JournalEntry } from "./journal.ts";

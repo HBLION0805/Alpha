@@ -3,13 +3,13 @@
  *   npm run alpha -- --mode overnight                 (Sun–Thu ~20:00 ET)
  *   npm run alpha -- --mode premarket                 (08:25 ET; also writes premarket.json for the intraday card status)
  *   npm run alpha -- --mode intraday --slot 1030|1530
- * Options: --date YYYY-MM-DD (ET, default today) · --out data/out · --in data/in · --journal data/journal
+ * Options: --date YYYY-MM-DD (ET, default today) · --out <outDir()> (default data/reports) · --in data/in · --journal data/journal
  * Output: <out>/<date>/<mode>[-<slot>].md. Never places orders; Robinhood/Alpaca are not called.
  */
 import { parseArgs } from "node:util";
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { fetchMany, type ChartResult } from "../adapters/yahooChart.ts";
-import { outDir, journalDir } from "../storage/paths.ts";
+import { outDir, journalDir, writeAtomic, ensureOutMigrated } from "../storage/paths.ts";
 import { defaultCapital } from "../config.ts";
 import { addDays, etDate } from "../macro/nyse.ts";
 import { loadUniverse } from "../macro/universe.ts";
@@ -34,8 +34,7 @@ const events = loadBriefEvents(addDays(date, -1), addDays(date, 7));
 const journal = readJournal(jdir, defaultCapital());
 const misses = (q: Record<string, ChartResult>) => Object.values(q).filter((r) => !r.ok).map((r) => `${r.symbol}(${r.ok ? "" : r.error})`);
 const write = (name: string, md: string) => {
-  const dir = `${out}/${date}`; mkdirSync(dir, { recursive: true });
-  const p = `${dir}/${name}`; writeFileSync(p, md); return p;
+  const p = `${out}/${date}/${name}`; ensureOutMigrated(); writeAtomic(p, md); return p;
 };
 
 let path = "", q: Record<string, ChartResult> = {};

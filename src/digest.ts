@@ -18,7 +18,7 @@ export interface DigestInput {
   alertThreshold?: number;
   calendar?: CalendarEvent[];
   feedReport?: Array<Record<string, unknown>>;
-  /** pre-rendered macro section (from data/out/macro-latest.json) */
+  /** pre-rendered macro section (from <outDir()>/macro-latest.json) */
   macroSection?: string;
 }
 

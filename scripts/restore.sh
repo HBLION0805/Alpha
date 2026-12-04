@@ -112,7 +112,9 @@ if [ $full -eq 1 ]; then
     say "npm ci"; npm ci --no-audit --no-fund >/dev/null 2>&1 || { say "npm ci FAILED"; exit 1; }
     echo "$want" >node_modules/.restore-lock-sha
   else say "node_modules ok"; fi
-  mkdir -p data/out data/logs data/run data/journal data/journal-backups
+  . "$here/scripts/ensure-out-dir.sh"
+  ensure_out_dir "$here" || say "legacy out-dir copy FAILED" # mkdir dest only after success / dest exists / ALPHA_OUT_DIR is set
+  mkdir -p data/logs data/run data/journal data/journal-backups
   say "bars rebuild (skips fresh files; reports symbols that fail)"
   for t in 1 2; do npm run -s bars -- --rebuild 2>&1 | grep -E '^\[bars\]' ; done
 fi

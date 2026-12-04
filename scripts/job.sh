@@ -21,7 +21,10 @@ if ! node_ge24; then
     [ -x "$d/node" ] && PATH="$d:$PATH" node_ge24 && { export PATH="$d:$PATH"; break; }
   done
 fi
-mkdir -p data/logs data/run data/out
+mkdir -p data/logs data/run
+# regenerable output dir: migrate leftover data/out, mkdir dest only after success / dest exists / ALPHA_OUT_DIR is set
+. "$here/scripts/ensure-out-dir.sh"
+ensure_out_dir "$here" || true
 log="data/logs/job-$(date +%Y%m%d).log"
 say() { printf '%s [%s] %s\n' "$(date '+%F %T %Z')" "$job" "$*" >>"$log"; }
 # temp files (command output, backup copy) are removed on every exit path; a signal also stops the running command

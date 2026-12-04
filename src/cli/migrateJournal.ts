@@ -1,4 +1,4 @@
-/** npm run migrate:journal — one-time, idempotent copy of data/out artifacts into the journal (src/storage/migrate.ts). Safe to re-run. */
+/** npm run migrate:journal — one-time, idempotent copy of out-dir (outDir()) artifacts into the journal (src/storage/migrate.ts). Safe to re-run. */
 import { backupJournal, migrateJournal } from "../storage/migrate.ts";
 import { journalDir, outDir } from "../storage/paths.ts";
 

@@ -1,6 +1,6 @@
 /**
  * Formal paper trades must come from the premarket plan (brief §2.1 今日交易计划). User-approved 2026-10-15: strict.
- * Plan ids are `${YYYY-MM-DD ET}-${TICKER}-${side}`, written to data/out/brief-latest.json → plan[].id.
+ * Plan ids are `${YYYY-MM-DD ET}-${TICKER}-${side}`, written to <outDir()>/brief-latest.json → plan[].id.
  * Without a matching qualified plan item, `paper open` refuses formal → use --kind practice.
  */
 import type { Candidate } from "../macro/tradeplan.ts";

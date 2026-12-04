@@ -1,5 +1,5 @@
 /** 08:30 / 09:00 数据快报 snapshot (QA C2): today's official releases + a fixed market strip, written as JSON
- *  to data/out/flash-<HHMM>-<YYYY-MM-DD>.json. Pure builder here; the CLI (src/cli/flash.ts) does the fetching. */
+ *  to <outDir()>/flash-<HHMM>-<YYYY-MM-DD>.json. Pure builder here; the CLI (src/cli/flash.ts) does the fetching. */
 import { isMinorRelease, type CalendarEvent } from "../ingest/officialCalendar.ts";
 
 /** short key → Yahoo symbol (same strip as the routine's old /workspace/alpha-data-flash/*.txt) */

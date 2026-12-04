@@ -1,6 +1,6 @@
 /**
  * 入场前计划卡: npm run card -- --sym SPY --dir bear [--structure put_spread] [--legs "+580P,-570P"] --exp 2026-10-23
- *   [--thesis "因为…所以…"] [--invalidation "收盘站上 225"] [--save] [--out data/out/card-<sym>.md (latest copy; kept: <journal>/cards/<id>.md/.json)]
+ *   [--thesis "因为…所以…"] [--invalidation "收盘站上 225"] [--save] [--out <outDir()>/card-<sym>.md (latest copy; kept: <journal>/cards/<id>.md/.json)]
  *   confidence: [--confidence low|medium|high|highest] [--tech-entry] → per-trade cap 0.5–2% of live paper equity (high/highest need macro + scenario plan + technical entry aligned)
  *   stock long: --structure long_stock [--shares 100] → protection / covered-call reminder in a sideways or junk phase (info only)
  *   bearish (做空清单, src/options/shortside.ts): [--sector SMH] [--squeeze-check "SI 3% · float 4B · gamma + · 无梗股热度"] [--horizon 10]
@@ -12,7 +12,7 @@ import { loadLevels } from "../macro/mentorLevels.ts";
 import { loadPhases, marketPhase } from "../macro/marketPhase.ts";
 import { STOCK_LONG_RE } from "../review/mentor.ts";
 import { parseArgs } from "node:util";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { buildCard, renderCard, type Quote } from "../review/card.ts";
 import { cardOrderBlock, renderOrderBlock, reservedRiskUsd } from "../review/orderBlock.ts";
 import { fetchCboeRaw, gexFromRaw, cboeQuotes } from "../options/gex.ts";
@@ -24,8 +24,7 @@ import { defaultCapital } from "../config.ts";
 import { loadEarningsBook, nextEarnings } from "../options/earningsStore.ts";
 import { loadFedSpeakers } from "../ingest/fedSpeakers.ts";
 import { SECTOR_OF, BROAD_ETFS } from "../options/shortside.ts";
-import { cardRel, journalPath, outPath, writeAtomic } from "../storage/paths.ts";
-import { dirname } from "node:path";
+import { cardRel, journalPath, outPath, readOutPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({ options: { sym: { type: "string" }, dir: { type: "string" }, structure: { type: "string" }, legs: { type: "string" }, exp: { type: "string" },
   thesis: { type: "string" }, invalidation: { type: "string" }, sector: { type: "string" }, "squeeze-check": { type: "string" }, horizon: { type: "string" }, confidence: { type: "string" }, "tech-entry": { type: "boolean" }, shares: { type: "string" }, save: { type: "boolean" }, out: { type: "string" }, journal: { type: "string", default: journalPath("paper.json") } } });
@@ -52,7 +51,7 @@ const [spyBars, sectorBars] = dir === "bear" ? await Promise.all([sym === "SPY" 
 const stockLong = dir === "bull" && STOCK_LONG_RE.test(values.structure ?? "");
 const ndxBars = stockLong ? await yahooDaily("^NDX", 300).catch(() => []) : [];
 const spot = (raw.json as { data?: { current_price?: number } } | null)?.data?.current_price ?? bars.at(-1)?.c ?? null;
-const briefF = outPath("brief-latest.json"), brief = existsSync(briefF) ? JSON.parse(readFileSync(briefF, "utf8")) : null;
+const briefF = readOutPath("brief-latest.json"), brief = existsSync(briefF) ? JSON.parse(readFileSync(briefF, "utf8")) : null;
 const calF = `calendar/releases-${now.getFullYear()}.json`;
 const calendar = withOpex(existsSync(calF) ? JSON.parse(readFileSync(calF, "utf8")).events ?? [] : [], now.getFullYear());
 const earnings = existsSync("data/in/earnings.json") ? parseEarnings(JSON.parse(readFileSync("data/in/earnings.json", "utf8"))) : null;
@@ -72,11 +71,11 @@ const card = buildCard({ now, reservedUsd: reserved.usd, sym, dir, structure: va
 const ob = cardOrderBlock(card);
 const md = [renderCard(card, spot, values.exp ?? null), "", ...(card.verdict !== "no" ? renderOrderBlock(ob) : [])].join("\n");
 const cardJson = JSON.stringify({ ...card, orderBlock: "reason" in ob ? null : ob }, null, 2) + "\n";
-// persistent copy per card id (<journal>/cards/), plus the regenerable "latest" copy in data/out for back-compat
+// persistent copy per card id (<journal>/cards/), plus the regenerable "latest" copy in outDir() for back-compat
 const kept = journalPath(cardRel(card.id, "md"));
 writeAtomic(kept, md + "\n"); writeAtomic(journalPath(cardRel(card.id, "json")), cardJson);
 const out = values.out ?? outPath(`card-${sym}.md`);
-mkdirSync(dirname(out), { recursive: true }); writeFileSync(out, md + "\n"); writeFileSync(out.replace(/\.md$/, ".json"), cardJson);
+writeAtomic(out, md + "\n"); writeAtomic(out.replace(/\.md$/, ".json"), cardJson);
 if (values.save) {
   // saving reserves the card's max loss against today's new-risk cap until it is opened (paper open --card) or the day ends
   const p = pcF, pc = existsSync(p) ? JSON.parse(readFileSync(p, "utf8")) : { cards: [] };

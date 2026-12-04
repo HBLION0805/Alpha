@@ -10,10 +10,10 @@
  *     ⚠️ --source / ALPHA_CHAIN_SOURCE dynamically imports and RUNS arbitrary code. This CLI only calls the 4 ChainSource read methods
  *     (equityQuotes / optionChain / optionInstruments / optionQuotes) but cannot enforce read-only behaviour inside that module —
  *     only point it at a trusted module exposing exactly those read methods.
- *   --show [--offline]   §5.1 CBOE (skipped offline) + §5.1b side-by-side; writes data/out/gex-rh-latest.json
+ *   --show [--offline]   §5.1 CBOE (skipped offline) + §5.1b side-by-side; writes <outDir()>/gex-rh-latest.json
  */
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { expirationsFromChain, type ChainSource } from "../options/chainRefresh.ts";
@@ -21,12 +21,13 @@ import { QUOTE_BATCH } from "../options/chainWindow.ts";
 import { fetchGex, renderGex, type GexOut } from "../options/gex.ts";
 import { assembleRhSnapshot, parseRhSnapshot, parseRhText, planRhGex, renderGexCompare, rhQuoteBatches } from "../options/gexRobinhood.ts";
 import { etDay, validRhDate, validRhSymbol, loadRhForSymbols, readRawPages, refreshRhGex, rhGexConfig, rhWindowFor, writeRhSnapshot } from "../options/gexRhStore.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
 const { values } = parseArgs({ options: {
   status: { type: "boolean" }, build: { type: "string" }, raw: { type: "string" }, date: { type: "string" }, expiries: { type: "string" },
   monthly: { type: "string" }, window: { type: "string" }, in: { type: "string", default: "data/in" }, plan: { type: "string" },
   chain: { type: "string" }, spot: { type: "string" }, refresh: { type: "boolean" }, source: { type: "string" }, delay: { type: "string", default: "200" },
-  batches: { type: "string" }, show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: "data/out/gex-rh-latest.json" },
+  batches: { type: "string" }, show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: outPath("gex-rh-latest.json") },
 } });
 const inDir = values.in!, cfg = rhGexConfig(), now = new Date();
 const symArg = (values.build ?? values.plan ?? values.batches)?.toUpperCase();
@@ -109,11 +110,9 @@ if (values.show) {
   const md = [...(values.offline ? [] : renderGex(cboe)), ...renderGexCompare(cboe, rh, cfg.maxAgeH)];
   console.log(md.join("\n"));
   const out = values.out!;
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out + ".tmp", JSON.stringify({ generatedAt: now.toISOString(), maxAgeH: cfg.maxAgeH, windowPct, offline: !!values.offline,
+  writeAtomic(out, JSON.stringify({ generatedAt: now.toISOString(), maxAgeH: cfg.maxAgeH, windowPct, offline: !!values.offline,
     cboe: cboe.map((g) => (g.ok ? { symbol: g.symbol, net: g.net, flip: g.flip, callWall: g.callWall, putWall: g.putWall, asOfUtc: g.asOfUtc } : g)),
     robinhood: rh }, null, 2) + "\n");
-  renameSync(out + ".tmp", out);
   console.error(`[gex-rh] wrote ${out}`);
   process.exit(process.exitCode ?? 0);
 }

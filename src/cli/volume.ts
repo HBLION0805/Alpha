@@ -1,15 +1,15 @@
-/** npm run volume [-- --out data/out/volume-latest.md] [--no-alarms]. Symbols: fixed 35 (data/in/watchlist.json must match; drift warns and does not override). No mega-cap defaults; RH 自选 never overrides. Chains: data/in/*-chain.json
+/** npm run volume [-- --out <outDir()>/volume-latest.md] [--no-alarms]. Symbols: fixed 35 (data/in/watchlist.json must match; drift warns and does not override). No mega-cap defaults; RH 自选 never overrides. Chains: data/in/*-chain.json
  * (expired contracts dropped; chains >1 trading day old labelled 过时, no alarms). Also writes volume-latest.json with per-chain freshness. */
-import { writeFileSync, renameSync, mkdirSync, readFileSync, existsSync, readdirSync } from "node:fs";
-import { dirname } from "node:path";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { yahooDaily } from "../adapters/yahoo.ts";
 import { Store } from "../store.ts";
 import { parseChain, type Chain } from "../options/chain.ts";
 import { loadUniverse } from "../macro/universe.ts";
 import { buildVolumeReport, volumeAlarmItems, type Bar } from "../macro/volume.ts";
+import { outPath, writeAtomic } from "../storage/paths.ts";
 
-const { values } = parseArgs({ options: { out: { type: "string", default: "data/out/volume-latest.md" }, "no-alarms": { type: "boolean" }, in: { type: "string", default: "data/in" } } });
+const { values } = parseArgs({ options: { out: { type: "string", default: outPath("volume-latest.md") }, "no-alarms": { type: "boolean" }, in: { type: "string", default: "data/in" } } });
 const now = new Date();
 const symbols = loadUniverse(values.in);
 const bars: Record<string, Bar[]> = {}; const failed: Record<string, string> = {};
@@ -28,8 +28,7 @@ if (existsSync(values.in)) for (const f of readdirSync(values.in).filter((x) => 
 }
 const res = buildVolumeReport({ now, bars, chains, failed });
 if (!values["no-alarms"] && res.strong.length) { const st = new Store(process.env.ALPHA_DB ?? "data/alpha-news.sqlite"); st.insert(volumeAlarmItems(res.strong, now), { stance: "center", tier: 2 }, now); st.close(); }
-mkdirSync(dirname(values.out), { recursive: true });
 const jsonPath = values.out.replace(/\.md$/, "") + ".json"; // chain freshness (stale / asOfDate / droppedExpired) for machines
-for (const [p, body] of [[values.out, res.md], [jsonPath, JSON.stringify({ generatedAt: now.toISOString(), chains: res.chains, strong: res.strong, failed: res.failed }, null, 2) + "\n"]] as const) { writeFileSync(p + ".tmp", body); renameSync(p + ".tmp", p); }
+for (const [p, body] of [[values.out, res.md], [jsonPath, JSON.stringify({ generatedAt: now.toISOString(), chains: res.chains, strong: res.strong, failed: res.failed }, null, 2) + "\n"]] as const) writeAtomic(p, body);
 process.stdout.write(res.md + "\n");
 console.error(`[volume] ${symbols.length} symbols, ${chains.length} chains (${res.chains.filter((c) => c.stale).length} 过时), ${res.strong.length} strong anomalies, ${Object.keys(failed).length} failed → ${values.out}`);
