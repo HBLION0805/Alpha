@@ -38,6 +38,7 @@ export const saveFastState = (p: string, s: FastState): void => writeJsonAtomic(
 /**
  * ETag/Last-Modified per Truth URL (atomic writes) for the fast tick's conditional requests; a 304 reuses the posts
  * already in truth-trump.json. Corrupt/missing files → unconditional request. run.sh's trump.ts stays unconditional.
+ * set() is called by runTrumpFetch only after truth-trump.json was written (fetchTruth only returns the validators).
  */
 export function truthHttpCache(cachePath = TRUTH_HTTP_CACHE, truthPath = TRUTH_FILE): TruthHttpCache {
   const load = (): Record<string, Validators> => {

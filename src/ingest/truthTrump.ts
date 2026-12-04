@@ -56,6 +56,8 @@ export interface Validators { etag?: string; lastModified?: string }
 export interface FetchResponse { status: number; body: string; etag?: string; lastModified?: string }
 export type Fetcher = (url: string, timeoutMs: number, opts?: Validators) => Promise<FetchResponse>;
 /** per-URL validators + the posts last written (fastPoll: data/run/truth-http-cache.json + data/in/truth-trump.json) */
+/** fetchTruth result: the file body + (cache only, 200 only) the validators to persist once the file is written */
+export type TruthFetch = TruthFile & { validators?: { url: string; v: Validators } };
 export interface TruthHttpCache { get(url: string): Validators | undefined; set(url: string, v: Validators): void; previous?: () => TrumpPost[] }
 
 const oneLine = (s: string) => s.replace(/[\r\n]+/g, " ").trim();
@@ -96,9 +98,13 @@ export const curlFetch: Fetcher = (url, timeoutMs, opts) => new Promise((res, re
  * skipOfficial: go straight to the mirror (the fast tick skips the official API for 30 min after a 403).
  * cache: conditional requests; a 304 returns cache.previous() (the last written posts). A 304 with no previous posts
  * is recorded as "<name>: 304 without cached data" and retried once unconditionally. Without cache: unconditional.
+ * fetchTruth NEVER calls cache.set: the new ETag/Last-Modified of a 200 come back in `validators`, and the caller
+ * (runTrumpFetch) persists them only AFTER truth-trump.json was written — a kill in between must not let a later
+ * conditional request 304 away posts that never reached the file.
  */
-export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date; skipOfficial?: boolean; cache?: TruthHttpCache } = {}): Promise<TruthFile> {
+export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; now?: Date; skipOfficial?: boolean; cache?: TruthHttpCache } = {}): Promise<TruthFetch> {
   const f = opts.fetcher ?? curlFetch, t = opts.timeoutMs ?? 15_000, errors: string[] = [], fetchedAt = (opts.now ?? new Date()).toISOString(), c = opts.cache;
+  let validators: TruthFetch["validators"];
   const one = async (name: "official" | "mirror", url: string, parse: (body: string) => TrumpPost[], empty: string, httpErr: (r: FetchResponse) => string): Promise<TrumpPost[] | null> => {
     try {
       const v = c?.get(url), cond = v && (v.etag || v.lastModified) ? v : undefined;
@@ -111,7 +117,7 @@ export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; 
       }
       if (r.status === 200) {
         const data = parse(r.body);
-        if (data.length) { if (c && (r.etag || r.lastModified)) c.set(url, { ...(r.etag ? { etag: r.etag } : {}), ...(r.lastModified ? { lastModified: r.lastModified } : {}) }); return data; }
+        if (data.length) { if (c && (r.etag || r.lastModified)) validators = { url, v: { ...(r.etag ? { etag: r.etag } : {}), ...(r.lastModified ? { lastModified: r.lastModified } : {}) } }; return data; }
         errors.push(empty);
       } else errors.push(httpErr(r));
     } catch (e) { errors.push(`${name}: ${(e as Error).message.split("\n")[0]}`); }
@@ -120,10 +126,10 @@ export async function fetchTruth(opts: { fetcher?: Fetcher; timeoutMs?: number; 
   if (opts.skipOfficial) errors.push("official: skipped (recent 403)");
   else {
     const data = await one("official", TRUTH_API, (b) => parseOfficialStatuses(JSON.parse(b)), "official: 0 statuses", (r) => `official: HTTP ${r.status}${/Just a moment/.test(r.body) ? " (Cloudflare challenge)" : ""}`);
-    if (data) return { source: "truth", fetchedAt, via: "official", errors, data };
+    if (data) return { source: "truth", fetchedAt, via: "official", errors, data, ...(validators ? { validators } : {}) };
   }
   const data = await one("mirror", TRUTH_MIRROR, parseMirrorFeed, "mirror: 0 items", (r) => `mirror: HTTP ${r.status}`);
-  if (data) return { source: "truth", fetchedAt, via: "mirror", errors, data };
+  if (data) return { source: "truth", fetchedAt, via: "mirror", errors, data, ...(validators ? { validators } : {}) };
   return { source: "truth", fetchedAt, via: "none", errors, data: [] };
 }
 

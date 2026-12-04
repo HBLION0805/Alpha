@@ -10,8 +10,12 @@
 # Log:   $ALPHA_DIR/data/logs/fast-YYYYMMDD.log (ET date). Exit 0 = ran or deliberately skipped; 1 = a step failed;
 #        130/143 = interrupted by SIGINT/SIGTERM.
 # Test-only hooks: ALPHA_GATE_NOW ISO timestamp passed to scripts/schedule-gate.ts as `--now`.
-#        ALPHA_FAST_POLL_CMD / ALPHA_FAST_ALERTS_CMD  when set, run `bash -c "$CMD"` instead of the fastPoll / alerts node
-#        step (same timeout, cwd and log handling; the alerts command gets the jsonl path as $1). test/fastShE2e.test.ts.
+#        ALPHA_TEST=1  enables the two command overrides below; without it they are IGNORED (the normal node steps run)
+#                      and the log gets "WARN ALPHA_FAST_POLL_CMD/ALPHA_FAST_ALERTS_CMD ignored (test-only; needs
+#                      ALPHA_TEST=1)" right after fast.lock, before the gate (so even a SKIP tick shows it).
+#        ALPHA_FAST_POLL_CMD / ALPHA_FAST_ALERTS_CMD  (only with ALPHA_TEST=1) run `bash -c "$CMD"` instead of the
+#        fastPoll / alerts node step (same timeout, cwd and log handling; the alerts command gets the jsonl path as $1).
+#        test/fastShE2e.test.ts.
 #
 # Locks (why run.sh is never skipped because of a fast tick):
 #   data/run/fast.lock  (fd 6) held by fast.sh for its whole life. job.sh takes the same lock (waiting up to
@@ -54,6 +58,13 @@ t0=$(ms)
 exec 6>data/run/fast.lock
 flock -n 6 || { say "SKIP fast.lock held (previous fast tick or a run.sh job)"; exit 0; }
 
+# test-only command overrides: honoured only with ALPHA_TEST=1 (a stray env var must never replace the real steps)
+poll_cmd="" alerts_cmd=""
+if [ -n "${ALPHA_FAST_POLL_CMD:-}${ALPHA_FAST_ALERTS_CMD:-}" ]; then
+  if [ "${ALPHA_TEST:-}" = 1 ]; then poll_cmd="${ALPHA_FAST_POLL_CMD:-}"; alerts_cmd="${ALPHA_FAST_ALERTS_CMD:-}"
+  else say "WARN ALPHA_FAST_POLL_CMD/ALPHA_FAST_ALERTS_CMD ignored (test-only; needs ALPHA_TEST=1)"; fi
+fi
+
 # (b) calendar gate: same rules as the `poll` job (NYSE trading day)
 g=$(node "$here/scripts/schedule-gate.ts" poll ${ALPHA_GATE_NOW:+--now "$ALPHA_GATE_NOW"} 2>&1); grc=$?
 if [ $grc -eq 3 ]; then say "SKIP gate: $g"; exit 0; fi
@@ -70,7 +81,7 @@ failed=0
 
 # (d) Truth + due sources (one summary line)
 t1=$(ms)
-if [ -n "${ALPHA_FAST_POLL_CMD:-}" ]; then timeout -k 5 45 bash -c "$ALPHA_FAST_POLL_CMD" >"$tmp" 2>&1 &
+if [ -n "$poll_cmd" ]; then timeout -k 5 45 bash -c "$poll_cmd" >"$tmp" 2>&1 &
 else timeout -k 5 45 node "$here/src/cli/fastPoll.ts" --truth >"$tmp" 2>&1 & fi
 cpid=$!; wait "$cpid"; rc=$?; cpid=""
 cut -c1-300 "$tmp" | sed "s/^/    | /" >>"$log"
@@ -78,7 +89,7 @@ cut -c1-300 "$tmp" | sed "s/^/    | /" >>"$log"
 t2=$(ms)
 
 # (e) alerts → alerts.jsonl (stdout = markdown, discarded; stderr summary logged)
-if [ -n "${ALPHA_FAST_ALERTS_CMD:-}" ]; then timeout -k 5 40 bash -c "$ALPHA_FAST_ALERTS_CMD" fast-alerts "$journal/alerts.jsonl" >/dev/null 2>"$tmp" &
+if [ -n "$alerts_cmd" ]; then timeout -k 5 40 bash -c "$alerts_cmd" fast-alerts "$journal/alerts.jsonl" >/dev/null 2>"$tmp" &
 else timeout -k 5 40 node "$here/src/cli/alerts.ts" --jsonl "$journal/alerts.jsonl" >/dev/null 2>"$tmp" & fi
 cpid=$!; wait "$cpid"; rc=$?; cpid=""
 tail -n 3 "$tmp" | cut -c1-300 | sed "s/^/    | /" >>"$log"

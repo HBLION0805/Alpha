@@ -2,7 +2,7 @@
 // atomic file cache. Offline: every fetch goes to an injected fake fetcher; curl is never run.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { curlArgs, fetchTruth, parseHeaderDump, TRUTH_API, TRUTH_MIRROR, type Fetcher, type TrumpPost, type Validators } from "../src/ingest/truthTrump.ts";
@@ -50,12 +50,14 @@ test("fetchTruth with cache: 2nd call sends If-None-Match; 304 → previous post
   const cache = { get: (u: string) => store.get(u), set: (u: string, v: Validators) => { store.set(u, v); }, previous: () => [POST] };
   const a = await fetchTruth({ fetcher: f, cache });
   assert.equal(a.via, "mirror"); assert.equal(a.data.length, 17);
-  assert.deepEqual(store.get(TRUTH_MIRROR), { etag: '"v1"', lastModified: "Mon, 19 Oct 2026 14:30:00 GMT" });
+  assert.equal(store.size, 0, "fetchTruth never saves validators itself");
+  assert.deepEqual(a.validators, { url: TRUTH_MIRROR, v: { etag: '"v1"', lastModified: "Mon, 19 Oct 2026 14:30:00 GMT" } });
+  store.set(a.validators!.url, a.validators!.v); // what runTrumpFetch does after the file write
   assert.equal(calls[1]!.opts, undefined, "first mirror call unconditional");
   const b = await fetchTruth({ fetcher: f, cache, skipOfficial: true });
   assert.equal(calls.at(-1)!.url, TRUTH_MIRROR);
   assert.equal(calls.at(-1)!.opts?.etag, '"v1"');
-  assert.equal(b.via, "mirror"); assert.deepEqual(b.data, [POST]);
+  assert.equal(b.via, "mirror"); assert.deepEqual(b.data, [POST]); assert.equal(b.validators, undefined, "304 → nothing new to save");
   assert.deepEqual(b.errors, ["official: skipped (recent 403)"], "only the official note, no mirror error");
 });
 
@@ -91,4 +93,25 @@ test("truthHttpCache + runTrumpFetch: atomic file cache, 304 reuses truth-trump.
   writeFileSync(cachePath, "{corrupt");
   assert.equal(truthHttpCache(cachePath, truthPath).get(TRUTH_MIRROR), undefined, "corrupt cache → unconditional");
   assert.deepEqual(truthHttpCache(cachePath, join(d, "missing.json")).previous!(), []);
+});
+
+test("runTrumpFetch: validators saved only after truth-trump.json is written (kill in between keeps the OLD ones)", async () => {
+  const d = tmp(), cachePath = join(d, "run/truth-http-cache.json"), truthPath = join(d, "in/truth-trump.json");
+  const OLD = { [TRUTH_MIRROR]: { etag: '"v0"' } };
+  mkdirSync(join(d, "run")); writeFileSync(cachePath, JSON.stringify(OLD));
+  const o = { truthPath, xPath: join(d, "x.json"), mergedPath: join(d, "merged.json"), skipOfficial: true, cache: truthHttpCache(cachePath, truthPath) };
+  const { f } = fakeMirror();
+  // simulated crash between fetch and file write
+  await assert.rejects(runTrumpFetch({ ...o, fetcher: f, writeTruth: () => { throw new Error("killed"); } }), /killed/);
+  assert.ok(!existsSync(truthPath), "file never written");
+  assert.deepEqual(JSON.parse(readFileSync(cachePath, "utf8")), OLD, "cache still holds the OLD validators");
+  // normal path: the cache is updated only once the file exists
+  let fileAtSet = false;
+  const cache = { ...o.cache, set: (u: string, v: Validators) => { fileAtSet = existsSync(truthPath); o.cache.set(u, v); } };
+  const r = await runTrumpFetch({ ...o, cache, fetcher: f });
+  assert.equal(r.truth.data.length, 17);
+  assert.ok(fileAtSet, "set() ran after truth-trump.json was written");
+  assert.deepEqual(JSON.parse(readFileSync(cachePath, "utf8")), { [TRUTH_MIRROR]: { etag: '"v1"', lastModified: "Mon, 19 Oct 2026 14:30:00 GMT" } });
+  assert.ok(!("validators" in JSON.parse(readFileSync(truthPath, "utf8"))), "validators are not part of truth-trump.json");
+  assert.ok(!("validators" in r.truth));
 });

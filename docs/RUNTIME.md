@@ -109,6 +109,11 @@ reset 期间（调度程序不在）错过、而且看门狗拉起时已经超�
 - `ALPHA_GATE_NOW=<ISO 时间>`：作为 `--now` 传给 `scripts/schedule-gate.ts`，闸门按那个时刻判断。
 - `ALPHA_TEST_HM=<HHMM>`：替代 `date +%H%M`，只用于 15:45–17:00 paper.json 备份窗口的判断。
 
+`scripts/fast.sh` 的测试钩子（`test/fastShE2e.test.ts`）：
+- `ALPHA_GATE_NOW=<ISO 时间>`：同上。
+- `ALPHA_TEST=1`：打开下面两个命令替换。**没有它时两个替换一律忽略**（照跑正常的 `node src/cli/fastPoll.ts --truth` / `node src/cli/alerts.ts --jsonl …`），并在拿到 `fast.lock` 之后、闸门之前记一行 `WARN ALPHA_FAST_POLL_CMD/ALPHA_FAST_ALERTS_CMD ignored (test-only; needs ALPHA_TEST=1)`（所以即使这次 tick 被闸门 SKIP 也能看到）。
+- `ALPHA_FAST_POLL_CMD` / `ALPHA_FAST_ALERTS_CMD`（仅当 `ALPHA_TEST=1`）：用 `bash -c "$CMD"` 代替 fastPoll / alerts 那一步（超时、工作目录、日志处理不变；alerts 命令的 `$1` 是 alerts.jsonl 路径）。
+
 ## 9. reset 之后怎么恢复
 
 reset 会让：调度程序进程消失、`node_modules/` 消失。可再生输出现在在 `data/reports/`（`ALPHA_OUT_DIR`，默认），**reset 后保留**（简报、`briefs/` 归档、`alerts-latest.md`、`options-*-latest.*` 等都还在）；`data/journal/` 里的 alerts.jsonl、flash、paper.json 也不受影响。旧的 `data/out/` 照旧会被 reset 清掉，但已经没有任何程序写它。

@@ -1,9 +1,9 @@
-// scripts/fast.sh end to end with stub steps (ALPHA_FAST_POLL_CMD / ALPHA_FAST_ALERTS_CMD): temp ALPHA_DIR, offline,
+// scripts/fast.sh end to end with stub steps (ALPHA_TEST=1 + ALPHA_FAST_POLL_CMD / ALPHA_FAST_ALERTS_CMD): temp ALPHA_DIR, offline,
 // the stubs only write marker files and append one row to <temp>/data/journal/alerts.jsonl.
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ROOT, killAll, started } from "./schedProc.ts";
@@ -32,13 +32,14 @@ function alpha(): string {
   return dir;
 }
 interface Res { code: number | null; log: string }
-function fast(dir: string, now: string, extra: NodeJS.ProcessEnv = {}): Promise<Res> {
+function fast(dir: string, now: string, extra: NodeJS.ProcessEnv = {}, script = FAST): Promise<Res> {
   const env: NodeJS.ProcessEnv = {
-    ...process.env, ALPHA_DIR: dir, ALPHA_GATE_NOW: now,
+    ...process.env, ALPHA_DIR: dir, ALPHA_GATE_NOW: now, ALPHA_TEST: "1",
     ALPHA_FAST_POLL_CMD: `bash "${dir}/stub.sh" poll`, ALPHA_FAST_ALERTS_CMD: `bash "${dir}/stub.sh" alerts "$1"`, ...extra,
   };
   delete env.ALPHA_JOURNAL_DIR;
-  const p = spawn("bash", [FAST], { cwd: ROOT, env, stdio: "ignore" });
+  for (const [k, v] of Object.entries(extra)) if (v === undefined) delete env[k];
+  const p = spawn("bash", [script], { cwd: ROOT, env, stdio: "ignore" });
   if (p.pid !== undefined) started.add(p.pid);
   return new Promise((res) => p.on("exit", (code) => res({ code, log: fastLog(dir) })));
 }
@@ -125,4 +126,43 @@ test("fast.sh e2e: two ticks started together with a slow stub → exactly one r
   assert.equal((log.match(/\[fast\] done fast=/g) ?? []).length, 1, log);
   assert.equal((log.match(/\[fast\] SKIP fast\.lock held/g) ?? []).length, 1, log);
   assert.ok(locksReleased(dir));
+});
+
+const IGNORED = /\[fast\] WARN ALPHA_FAST_POLL_CMD\/ALPHA_FAST_ALERTS_CMD ignored \(test-only; needs ALPHA_TEST=1\)/;
+
+test("fast.sh e2e: overrides without ALPHA_TEST → WARN logged before the gate (Saturday SKIP), stubs never ran", async () => {
+  const dir = alpha();
+  const r = await fast(dir, SAT_1101, { ALPHA_TEST: undefined });
+  assert.equal(r.code, 0, r.log);
+  assert.match(r.log, IGNORED);
+  assert.ok(r.log.search(IGNORED) < r.log.search(/SKIP gate: /), "WARN comes before the gate line");
+  assert.deepEqual(order(dir), []);
+});
+
+test("fast.sh e2e: overrides without ALPHA_TEST → the normal node steps run instead (offline stand-ins), no stub marker", async () => {
+  // a copy of fast.sh in a temp tree: $here/src/cli/{fastPoll,alerts}.ts are offline stand-ins that only write
+  // markers, so "the normal node commands ran" is observable without network; the real gate is symlinked in.
+  const tree = mkdtempSync(join(tmpdir(), "alpha-faste2e-tree-")); temps.push(tree);
+  mkdirSync(join(tree, "scripts")); mkdirSync(join(tree, "src/cli"), { recursive: true });
+  copyFileSync(FAST, join(tree, "scripts/fast.sh"));
+  symlinkSync(join(ROOT, "scripts/schedule-gate.ts"), join(tree, "scripts/schedule-gate.ts"));
+  writeFileSync(join(tree, "package.json"), '{"type":"module"}\n');
+  const standIn = (name: string) => `import { appendFileSync } from "node:fs";\nappendFileSync("real.order", "${name} " + process.argv.slice(2).join(" ") + "\\n");\n`;
+  writeFileSync(join(tree, "src/cli/fastPoll.ts"), standIn("fastPoll"));
+  writeFileSync(join(tree, "src/cli/alerts.ts"), standIn("alerts"));
+  const dir = alpha();
+  const marker = join(dir, "override.marker");
+  const r = await fast(dir, WED_1101, { ALPHA_TEST: undefined, ALPHA_FAST_POLL_CMD: `touch "${marker}"`, ALPHA_FAST_ALERTS_CMD: `touch "${marker}"` }, join(tree, "scripts/fast.sh"));
+  assert.equal(r.code, 0, r.log);
+  assert.match(r.log, IGNORED);
+  assert.ok(!existsSync(marker), "override command must not run");
+  assert.deepEqual(read(dir, "real.order").split("\n").filter(Boolean), ["fastPoll --truth", "alerts --jsonl data/journal/alerts.jsonl"]);
+  assert.match(r.log, /\[fast\] done fast=\d+ alerts=\d+ total=\d+$/m);
+  assert.ok(locksReleased(dir));
+});
+
+test("fast.sh e2e: ALPHA_TEST=1 → overrides honoured, no WARN", async () => {
+  const dir = alpha(), r = await fast(dir, WED_1101);
+  assert.doesNotMatch(r.log, IGNORED);
+  assert.deepEqual(order(dir), ["poll", "alerts"]);
 });
