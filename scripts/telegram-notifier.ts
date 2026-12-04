@@ -9,6 +9,8 @@
  * Single instance: flock on <dir>/data/run/telegram-notifier.lock via a helper child (same pattern as scheduler.ts).
  * Heartbeat: <dir>/data/run/telegram-notifier.json {pid, startedAt, beat, jsonl} every 5 s.
  * Failures: after 3 consecutive failed sends <dir>/data/run/telegram-status.json {ok:false,…}; removed on success.
+ * A line answered 400 three times is skipped (status keeps {skipped, lastSkipped}; ok:true after the next success); a backlog
+ * (rows older than 30 min / beyond the newest 10) is collapsed into one digest line; sends are paced 1.1 s apart.
  * Log: <dir>/data/logs/telegram-YYYYMMDD.log (ET date), incl. per-alert lag (at→ok, detected→ok, firstSeen→ok).
  */
 import { spawn } from "node:child_process";

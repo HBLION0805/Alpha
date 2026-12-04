@@ -30,7 +30,7 @@ function rig() {
     failNext: (n: number) => { failNext = n; },
     tick: (ms = 0) => { t += ms; },
     restart: () => { st = newState(); }, // a new process: in-memory state gone, cursor file kept
-    run: () => processPending({ jsonl, cursorPath, statusPath, send, now: () => new Date(t), log: (m) => logs.push(m), state: st }),
+    run: () => processPending({ jsonl, cursorPath, statusPath, send, now: () => new Date(t), log: (m) => logs.push(m), state: st, paceMs: 0 }),
     cursor: () => JSON.parse(readFileSync(cursorPath, "utf8")),
   };
   return o;
@@ -94,7 +94,7 @@ test("multi-chunk line: chunks already accepted are not resent after a failure m
   const st = newState();
   const send = async (text: string): Promise<SendResult> => { calls++; if (calls === 2) return { ok: false, status: "timeout", permanent: false, description: "timeout", ms: 1 }; texts.push(text.slice(0, 6)); return { ok: true, messageId: calls, ms: 1 }; };
   let t = Date.now();
-  const run = () => processPending({ jsonl: r.jsonl, cursorPath: r.cursorPath, statusPath: r.statusPath, send, now: () => new Date(t), log: () => {}, state: st });
+  const run = () => processPending({ jsonl: r.jsonl, cursorPath: r.cursorPath, statusPath: r.statusPath, send, now: () => new Date(t), log: () => {}, state: st, paceMs: 0 });
   await run(); // load cursor
   const big = { headline: "long", quote: "x".repeat(9000), links: [] }, n = formatAlert(big).length;
   assert.ok(n >= 3);
