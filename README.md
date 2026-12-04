@@ -10,11 +10,11 @@
 
 ## 什么时候跑什么
 
-> 2026-12-04 起所有定时任务由 box 上的调度程序直接跑（不经聊天 routine）：时间表、reset 恢复、日志见 [docs/RUNTIME.md](docs/RUNTIME.md)。下表是各步骤的内容；监控循环三种简报见 [docs/MONITORING_CYCLE.md](docs/MONITORING_CYCLE.md)。
+> 2026-12-04 起所有定时任务由 box 上的调度程序直接跑（不经聊天 routine）：时间表、reset 恢复、日志见 [docs/RUNTIME.md](docs/RUNTIME.md)。旧的聊天 routine `alpha-2`（每 30 分钟跑 `run.sh`）已被调度程序取代，若仍存在必须停用，否则 `run.sh` 会被触发两次。看门狗建议交易日至少每 15 分钟跑一次 `scripts/restore.sh --ensure`。下表是各步骤的内容；监控循环三种简报见 [docs/MONITORING_CYCLE.md](docs/MONITORING_CYCLE.md)。
 
 | 时间（ET，工作日） | 内容 |
 |---|---|
-| 每 30 分钟（routine `alpha-2`，08:00–18:30） | `scripts/run.sh`：抓新闻 → 新警报 → 刷新简报 → 发消息给用户 |
+| 每 30 分钟（box 上的调度程序，08:00–18:30） | `scripts/run.sh`：抓新闻 → 新警报 → 刷新简报（只写文件；推送给用户要靠聊天 routine） |
 | 07:30 / 16:30 | 每日中文简报 `data/out/brief-latest.md`：盘前版 / 收盘情景版；另存归档 `data/out/briefs/YYYY-MM-DD_HHMM_{premarket,close}.md`（ET 07:00–09:29 / 16:00–18:59） |
 | 07:00–09:29、16:15–16:59 | 成交量异常 `data/out/volume-latest.md` |
 

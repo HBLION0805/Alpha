@@ -15,18 +15,20 @@
 
 结论：box 上能跑一个常驻调度程序，但**不能自己在 reset 后重启**。所以分两层：
 1. **调度程序**（本仓库，`scripts/scheduler.ts`）：按 ET 墙钟触发任务。
-2. **看门狗**：reset 后必须有人在 box 上执行一次 `scripts/restore.sh --ensure`。这个只能由 DK 那边的 Grok Bot routine 来做（见 §5）。
+2. **看门狗**：reset 后必须有人在 box 上执行一次 `scripts/restore.sh --ensure`。这个只能由 DK 那边的 Grok Bot routine 来做（见 §9）。
 
 ## 2. 文件
 
 | 文件 | 作用 |
 |---|---|
-| `scripts/alpha.crontab` | 时间表（标准 5 字段，`CRON_TZ=America/New_York`，全部是 ET）。命令用 `${ALPHA_SRC:-.}/scripts/job.sh`：调度程序把 `ALPHA_SRC` 设成脚本所在的仓库、`ALPHA_DIR` 设成运行时 checkout（所以脚本和数据可以在不同的 checkout） |
-| `scripts/scheduler.ts` | 守护进程：读 crontab、按 ET 触发、每 5 秒写心跳 `data/run/scheduler.json`；改了 crontab 会自动重读；`--next [N]` 打印下次触发时间，`--check` 只检查语法 |
+| `scripts/alpha.crontab` | 时间表（标准 5 字段，`CRON_TZ=America/New_York`，全部是 ET）。命令用 `${ALPHA_SRC:-.}/scripts/job.sh`：调度程序把 `ALPHA_SRC` 设成脚本所在的仓库、`ALPHA_DIR` 设成运行时 checkout（所以脚本和数据可以在不同的 checkout）。写法注意见 §7 |
+| `scripts/scheduler.ts` | 守护进程：读 crontab、按 ET 触发；整个生命周期持有 `data/run/scheduler.lock`（单实例）；每 5 秒写心跳 `data/run/scheduler.json`；改了 crontab 会自动重读；`--next [N]` 打印下次触发时间，`--check` 只检查语法 |
 | `scripts/lib/cron.ts` | 解析与匹配（纯函数，夏令时由 Intl 处理；测试在 `test/cron.test.ts`） |
-| `scripts/job.sh <名>` | 单个任务的包装：日历闸门 → 每任务一把 `flock` → `timeout` → 数据缺失时重试一次 → 写日志 |
-| `scripts/lib/gate.ts`、`scripts/schedule-gate.ts` | 闸门：NYSE 节假日/提前收盘、08:30 数据日、隔夜任务看次日是否开市（测试在 `test/gate.test.ts`） |
-| `scripts/restore.sh` | 幂等恢复（`npm ci` → 建目录 → 日线重建 → 起调度程序）；`--ensure` 看门狗；`--restart`、`--stop` 按 pid 操作，不用 `pkill` |
+| `scripts/lib/schedLoop.ts` | 调度循环的纯逻辑：哪些分钟该触发、补跑宽限、合并、时钟回拨、`scheduler.last` 的读取（测试在 `test/schedLoop.test.ts`） |
+| `scripts/lib/logs.ts` | 日志清理：按文件名日期删 30 天前的日志，两个 `.out` 文件超过 5 MB 轮转 |
+| `scripts/job.sh <名>` | 单个任务的包装：日历闸门 → 每任务一把 `flock` → （`poll`/`close` 15:45–17:00）备份 paper.json → `timeout` → 数据缺失时重试一次 → 写日志（测试在 `test/jobSh.test.ts`） |
+| `scripts/lib/gate.ts`、`scripts/schedule-gate.ts` | 闸门：NYSE 节假日/提前收盘、08:30 数据日、隔夜任务看次日是否开市（测试在 `test/gate.test.ts`）。CLI 退出码：0 = RUN，3 = SKIP，2 = 未知任务 |
+| `scripts/restore.sh` | 幂等恢复（`npm ci` → 建目录 → 日线重建 → 起调度程序）；`--ensure` 看门狗；`--restart`、`--stop` 只对核实过的 pid 操作，不用 `pkill`（见 §4） |
 
 ## 3. 时间表（工作日，ET）
 
@@ -35,7 +37,7 @@
 | `run-0730` | 07:30 | `scripts/run.sh` | 盘前简报 `data/out/brief-latest.md` + 归档 `data/out/briefs/YYYY-MM-DD_HHMM_premarket.md`、成交量 | 交易日 |
 | `poll` | 08:00–18:30 每 30 分钟（07:30 那一次是 `run-0730`，16:30 那一次是 `close`） | `scripts/run.sh` | 新闻抓取 → 新警报追加 `data/journal/alerts.jsonl` → `alerts-latest.md`、`digest-latest.md` | 交易日 |
 | `premarket` | 08:25 | `node src/cli/alpha.ts --mode premarket` | `data/out/<日期>/premarket.md` + `premarket.json` | 交易日 |
-| `flash-0830` / `flash-0900` | 08:30 / 09:00 | `node src/cli/flash.ts --slot 0830\|0900` | `data/journal/flash/flash-<slot>-<日期>.json`（+ `data/out/` 副本） | 交易日**且**当天 08:30 ET 有数据发布（`calendar/releases-<年>.json` + BLS ECI）；没有发布就跳过（QA C2 = N/A）；日历读不了则照跑，不因为不确定而跳过 |
+| `flash-0830` / `flash-0900` | 08:30 / 09:00 | `node src/cli/flash.ts --slot 0830\|0900` | `data/journal/flash/flash-<slot>-<日期>.json`（+ `data/out/` 副本） | 交易日**且**当天 08:30 ET 有数据发布（`calendar/releases-<年>.json` + BLS ECI）；没有发布就跳过（QA C2 = N/A）；日历文件不存在或不是合法 JSON 时照跑（原因里写 `unreadable`），不因为不确定而跳过 |
 | `bars` | 17:10 | `node src/cli/bars.ts --rebuild` | `data/in/<SYM>-bars.json`（日线缓存，只写已收盘日） | 交易日 |
 | `intraday-1030` | 10:30 | `… --mode intraday --slot 1030` | `data/out/<日期>/intraday-1030.md` | 交易日 |
 | `intraday-1530` | 15:30 | `… --mode intraday --slot 1530` | `data/out/<日期>/intraday-1530.md` | 交易日，且不是提前收盘日 |
@@ -44,24 +46,70 @@
 
 说明：
 - 仓库里原来就有的「收盘」是 `scripts/run.sh`（16:00–18:59 存 `…_close.md`，15:45–16:59 做纸面账 mark/expire、review）；没有单独的 close 模式。
-- `run.sh` 是这次重启前由聊天 routine `alpha-2` 每 30 分钟调用的入口，现在由调度程序直接调用。它里面**需要 MCP 的部分不会跑**（X 上川普帖 `data/in/x-trump.json`、Robinhood 期权报价 `data/in/rh-option-quotes.json`、期权链 `data/in/rh-chain/`）：脚本缺这些文件时自己降级（Truth Social 照抓，期权腿用 Black-Scholes 并标「估算」）。**把警报推送给用户**也是聊天 routine 才能做的事，调度程序只把警报写进文件。
-- `paper mark/expire` 是 `run.sh` 原有行为，会改 `data/journal/paper.json`。`job.sh` 在 15:45–17:00 的 `poll`/`close` 前，只要账本有变化就先拷一份到 `data/journal-backups/paper.json.sched-YYYYMMDD-HHMM`（保留最近 20 份）。
+- `run.sh` 现在**只由调度程序**调用（`run-0730`、`poll`、`close`）。旧的聊天 routine `alpha-2`（每 30 分钟跑一次 `run.sh`）已被调度程序取代；**如果 DK 那边还留着它，必须停用**，否则 `run.sh` 会被触发两次（`run.sh` 自己的锁 `data/.run.lock` 让第二次变成空跑，但白白浪费资源，日志也会分散在两处）。`run.sh` 里**需要 MCP 的部分不会跑**（X 上川普帖 `data/in/x-trump.json`、Robinhood 期权报价 `data/in/rh-option-quotes.json`、期权链 `data/in/rh-chain/`）：脚本缺这些文件时自己降级（Truth Social 照抓，期权腿用 Black-Scholes 并标「估算」）。**把警报推送给用户**只有聊天 routine 能做，调度程序只把警报写进文件。
+- `run.sh` 发现上一次还没跑完（它的锁被占）时打印 `previous run still active` 并退出 0；`job.sh` 这时记 `SKIP run.sh: previous run still active`，不记 `done rc=0`。
+- `paper mark/expire` 是 `run.sh` 原有行为，会改 `data/journal/paper.json`。`job.sh` 在 15:45–17:00 的 `poll`/`close` 之前，只要账本内容和最新一份备份不同，就先备份到 `data/journal-backups/paper.json.sched-YYYYMMDD-HHMMSS`（先拷到同目录的临时名再改名；同一秒重跑加 `-1`、`-2` 后缀，绝不覆盖已有备份）。「最新一份」和清理都**按文件名排序**（不看 mtime），保留名字最新的 20 份。`job.sh` 对 `paper.json` 本身只读。
 - 数据缺失：`premarket`/`intraday`/`overnight` 输出「数据缺失:」或 flash 报价不满时，`job.sh` 等 20 秒重试**一次**；仍缺就保留缺失标注，不填数。
 - 同一任务上一次没跑完就跳过（`flock`），日志里有 `SKIP previous … still running`。一次触发最长 10 分钟（`run.sh` 15 分钟）后被 `timeout` 终止。
-- 调度程序卡顿 ≤3 分钟会补触发漏掉的分钟；超过 3 分钟（box 冻结/休眠）只记日志，**不补跑**，以免晚了几小时再生成一份标着当时时间的「盘前简报」。
+- `job.sh` 的临时文件（`data/run/<job>.out.*` 命令输出、`data/journal-backups/.paper.json.sched-tmp.<pid>` 备份临时文件）在任何退出路径（成功、失败、超时、SIGINT/SIGTERM）都会被 `trap` 清掉。收到 SIGTERM/SIGINT 时先停掉正在跑的命令，记 `interrupted by SIG…`，退出码 143/130；其余退出码不变：0 = 跑完或有意跳过，1 = 任务失败，2 = 用法错误/未知任务。
+- 漏掉的槽位怎么补，见 §5。
 
-## 4. 日志与状态
+## 4. 单实例、锁与停止/重启
 
-- `data/logs/scheduler-YYYYMMDD.log`：每次触发（`fire <job> @ HH:MM`）、启动/停止、crontab 重读、卡顿
-- `data/logs/job-YYYYMMDD.log`：每个任务的闸门结果（RUN/SKIP 原因）、输出末尾 25 行、重试、`done rc=0` 或 `FAILED rc=…`
+- **调度程序锁**：Node 没有 `flock(2)`，所以 `scheduler.ts` 启动时拉起一个辅助子进程 `flock -n -o data/run/scheduler.lock …`，由它在守护进程的整个生命周期里持有锁；守护进程一死，辅助进程约 1 秒内自己退出、锁随之释放。辅助进程意外死掉时，守护进程记日志 `lock helper died` 并退出（不会在没锁的情况下继续跑）。第二个实例拿不到锁，打印 `scheduler already running` 并退出 0。任务进程不会继承这个锁。
+- **restore 锁**：`restore.sh` 全程持有 `data/run/restore.lock`（最多等 120 秒，拿不到就报 `another restore is running` 退出 1），所以两个看门狗同时触发也只有一个在动手。调度程序启动时这个 fd 被关掉，守护进程不会持有它。
+- **「在不在跑」看锁**：`restore.sh` 判断调度程序是否在跑，只看 `scheduler.lock` 是否被持有，不看心跳。`data/run/scheduler.json` 里的心跳只用来识别**冻住**的进程。
+- **冻住的守护进程**：`--ensure` 发现锁被持有、但心跳超过 **300 秒**没更新，就停掉那个 pid 并重新启动；心跳 90–300 秒之间只记一句并等待；锁被持有但还没有状态文件或状态里的 pid 已不在时也只等待，**绝不在锁被持有时再起第二个**。
+- **核实后才杀**：任何 pid 只有在 `/proc/<pid>/cmdline` 里含 `scheduler.ts` 时才会被杀（先 SIGTERM，10 秒后仍在才 SIGKILL）；pid 被别的进程复用时只报 `is not a scheduler (recycled?) - not killed`。只有进程真的消失、锁也释放后才报 `stopped`。
+- `--stop`：按上面的方式停掉调度程序。`--restart`：只做 stop + start（不跑 `npm ci`、不重建日线），然后打印下次触发时间。
+- `ALPHA_CRONTAB=<路径>`：让 `restore.sh` 用另一份 crontab 启动调度程序（默认是脚本旁边的 `scripts/alpha.crontab`）。
+
+## 5. 触发、补跑与时钟
+
+调度程序每 5 秒醒一次，处理从上次处理到的分钟（不含）到当前分钟（含）之间的所有分钟；上次处理到的分钟写在 `data/run/scheduler.last`，重启后接着用（文件无效或在未来就从当前分钟开始；最多往回看 24 小时）。
+
+**补跑宽限**：因为卡顿、休眠或重启而晚了的槽位，在宽限内补触发，超过宽限只记日志 `skip <job> @ HH:MM (N min late, past grace)`，**不补跑**：
+
+| 任务 | 宽限 | 原因 |
+|---|---|---|
+| `run-0730`、`poll`、`close`、`bars` | 15 分钟 | 晚一点跑仍然有用（抓新闻、刷日线） |
+| `premarket`、`intraday-*`、`flash-*`、`overnight` | 3 分钟 | 产物带时点；晚了几小时再生成一份「盘前简报」或 08:30 快照会冒充当时的数据 |
+
+- **合并**：同一个任务在宽限内漏了好几个槽位，只补跑**一次**（最近的那个槽位），日志里标 `(late N m)`。
+- **时钟回拨**：当前分钟比上次处理的分钟还早时，记 `clock went back N min`，从当前分钟重新开始（当前分钟本身会被处理）。被回拨重复的分钟里的任务可能再触发一次，每任务的 `flock` 和闸门让它无害。
+- **每个 tick 都包在 try/catch 里**：一次出错只记 `tick error: …`，下一个 tick 照跑；未捕获异常和 Promise 拒绝也只记日志，不会让守护进程退出。上次处理的分钟在派发任务**之前**就写盘，所以出错不会导致重复触发。
+- **夏令时**：所有字段按 ET 墙钟匹配。春季 02:00 直接跳到 03:00，02:xx 这些分钟不存在，排在那里的任务**不会触发**；秋季 02:00 退回 01:00，01:xx 这些分钟出现两次，排在那里的任务**会触发两次**（每任务 `flock` 和闸门让重复无害）。目前没有任何任务排在 ET 01:00–03:00 之间，所以今天既不会丢也不会重复；以后在这个时段加任务必须考虑这一点。
+
+reset 期间（调度程序不在）错过、而且看门狗拉起时已经超过宽限的槽位**不会补跑**。需要的话手动补，例如 `ALPHA_DIR=/workspace/Alpha bash scripts/job.sh premarket`（产出的简报标的是实际生成时间，别当成 08:25 的版本）。flash 的 0830/0900 文件不要事后补：文件名带时点，补出来的快照会冒充当时的数据。
+
+## 6. 日志与状态
+
+- `data/logs/scheduler-YYYYMMDD.log`：每次触发（`fire <job> @ HH:MM`，补跑带 `(late N m)`）、超过宽限的 `skip`、启动/停止、crontab 重读、时钟回拨、tick 错误、日志清理
+- `data/logs/job-YYYYMMDD.log`：每个任务的闸门结果（RUN/SKIP 原因）、paper.json 备份、输出末尾 25 行、重试、`done rc=0`、`SKIP run.sh: previous run still active`、`FAILED rc=…` 或 `interrupted by SIG…`
 - `data/logs/run-YYYYMMDD.log`：`run.sh` 自己的日志（QA C5 看这个）
 - `data/logs/scheduler-daemon.out`：调度程序的 stdout/stderr（崩溃栈在这里）
-- `data/logs/scheduler-jobs.out`：任务进程根本没能启动时的 stderr（例如路径错）；调度程序日志里会有 `<job> exited <code>`
-- `data/run/scheduler.json`：`{pid, startedAt, beat, crontab, dir}`；`beat` 超过 30 秒没更新就算挂了
+- `data/logs/scheduler-jobs.out`：任务进程的 stdout/stderr（正常时几乎为空；任务根本没能启动时的报错在这里）；调度程序日志里会有 `<job> exited <code>`
+- `data/run/scheduler.json`：`{pid, startedAt, beat, crontab, dir}`，每 5 秒更新；**只用来识别冻住的进程**（超过 300 秒没更新，见 §4），「在不在跑」以 `scheduler.lock` 为准
+- `data/run/scheduler.last`：上次处理到的分钟（分钟级 epoch），重启后用于补跑
+- `data/run/scheduler.lock`、`data/run/restore.lock`、`data/run/<job>.lock`：各自的 `flock` 文件（文件存在不代表锁被持有）
+- **清理**：调度程序每个 ET 日第一次 tick 时，删除文件名日期早于 30 天的 `scheduler-*.log` 和 `job-*.log`（按文件名里的日期，不看 mtime）；`scheduler-daemon.out`、`scheduler-jobs.out` 超过 5 MB 时复制成 `<名>.1`（覆盖旧的 `.1`）再清空原文件。`run-*.log` 不在清理范围内。
 
 查看：`ALPHA_DIR=/workspace/Alpha node scripts/scheduler.ts --next 1`；`cat data/run/scheduler.json`；`tail data/logs/job-$(TZ=America/New_York date +%Y%m%d).log`。
 
-## 5. reset 之后怎么恢复
+## 7. crontab 写法注意
+
+- **不要在 `scripts/alpha.crontab` 里写任何密钥或 token**：这个文件提交在仓库里。`ALPACA_KEY`/`ALPACA_SECRET` 等来自**启动调度程序的那个进程**的环境（也就是执行 `restore.sh` 的 shell / routine）；调度程序的环境会原样传给每个任务。crontab 里的 `KEY=value` 行也会进任务环境，但只能放不敏感的设置。
+- **只有整行 `#` 开头才是注释**。命令后面跟的 ` # …` 不会被去掉，而是成为命令行的一部分（解析器不处理行内注释），交给 `bash -c` 时意思可能完全不同。注释请单独写一行。
+- 不支持 `@reboot`/`@daily` 之类的宏和月份/星期名称，写了会被拒绝（`--check` 报错）。改完先跑 `node scripts/scheduler.ts --check --crontab <文件>`；守护进程重读失败时继续用旧的时间表，并在日志里记 `crontab reload failed`。
+- 01:00–03:00 ET 的夏令时问题见 §5。
+
+## 8. `job.sh` 的测试钩子
+
+只给测试用，不要写进 crontab：
+- `ALPHA_GATE_NOW=<ISO 时间>`：作为 `--now` 传给 `scripts/schedule-gate.ts`，闸门按那个时刻判断。
+- `ALPHA_TEST_HM=<HHMM>`：替代 `date +%H%M`，只用于 15:45–17:00 paper.json 备份窗口的判断。
+
+## 9. reset 之后怎么恢复
 
 reset 会让：调度程序进程消失、`node_modules/` 和 `data/out/` 消失（当天已生成的简报和 `briefs/` 归档也一起没，需要重新生成；`data/journal/` 里的 alerts.jsonl、flash、paper.json 不受影响）。
 
@@ -69,21 +117,20 @@ reset 会让：调度程序进程消失、`node_modules/` 和 `data/out/` 消失
 
 ```bash
 cd /workspace/Alpha && bash scripts/restore.sh            # 完整：npm ci → 建目录 → bars --rebuild → 起调度程序
-cd /workspace/Alpha && bash scripts/restore.sh --ensure   # 看门狗：调度程序活着就什么都不做；挂了就拉起；node_modules 没了就走完整流程
+cd /workspace/Alpha && bash scripts/restore.sh --ensure   # 看门狗：调度程序在跑（锁被持有）就什么都不做；没在跑就拉起；冻住超过 300 秒就停掉重起；node_modules 没了就走完整流程
+cd /workspace/Alpha && bash scripts/restore.sh --restart  # 只停再起（换了脚本或 crontab 之后用）
 ```
 
-reset 期间错过的槽位**不会补跑**。需要的话手动补，例如 `ALPHA_DIR=/workspace/Alpha bash scripts/job.sh premarket`（产出的简报标的是实际生成时间，别当成 08:25 的版本）。flash 的 0830/0900 文件不要事后补：文件名带时点，补出来的快照会冒充当时的数据。
+### 看门狗（DK 的 routine，这个仓库做不到的那一层）
 
-### 需要 DK 创建的 routine（这个仓库做不到的那一层）
-
-box 上没有任何能在 reset 后自动重启的机制，所以需要一个很便宜的 routine 当看门狗。路径在本 PR 合并前是临时的：
+box 上没有任何能在 reset 后自动重启的机制，所以要靠 DK 那边的 routine 当看门狗（routine 由 DK 负责）。路径在本 PR 合并前是临时的：
 
 - 合并前：`ALPHA_DIR=/workspace/Alpha bash /workspace/alpha-runtime-restart/scripts/restore.sh --ensure`
 - 合并后（`/workspace/Alpha` 在 main 上）：`cd /workspace/Alpha && bash scripts/restore.sh --ensure`；之后在这个 checkout 里执行一次 `bash scripts/restore.sh --restart`，让调度程序改用 main 里的脚本
 
-建议时间（ET）：工作日 07:00（赶在 07:30 之前）和 15:00（赶在 15:30 之前）；周日–周四 19:45（赶在 20:00 之前）。想把 reset 后的最长空窗压到最小就加密。只有输出里出现 `scheduler up` 或 `FAILED`（说明刚恢复过或没恢复成功）时才需要通知用户；输出里是 `scheduler already running` 时不用说话。
+建议频率：交易日 06:45–20:00 ET 之间**至少每 15 分钟**跑一次 `restore.sh --ensure`。调度程序死掉期间（reset 后）的槽位会丢，而 §5 的宽限只有 `run-0730`/`poll`/`close`/`bars` 是 15 分钟，其余只有 3 分钟；间隔再长，丢的就不止一两个槽位。只有输出里出现 `scheduler up`、`frozen` 或 `FAILED`（说明刚恢复过或没恢复成功）时才需要通知用户；输出里是 `scheduler already running` 时不用说话。
 
-## 6. QA 对照（`qa/checklist.md`）
+## 10. QA 对照（`qa/checklist.md`）
 
 | 项 | 谁产生 | 什么时候第一次满足 |
 |---|---|---|
