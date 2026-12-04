@@ -87,5 +87,7 @@ t3=$(ms)
 
 # (f)
 note=""; [ $failed -eq 1 ] && note=" (with failures)"
-say "done fast=$((t2 - t1)) alerts=$((t3 - t2)) total=$((t3 - t0))$note"
+# a wall-clock step (NTP) between two readings could make a duration negative: clamp to 0
+d() { [ "$1" -ge 0 ] && echo "$1" || echo 0; }
+say "done fast=$(d $((t2 - t1))) alerts=$(d $((t3 - t2))) total=$(d $((t3 - t0)))$note"
 exit $failed
