@@ -91,7 +91,7 @@ test("refreshRhGex: only the 4 read methods, quotes ≤20 ids, only window + pla
 
 test("npm run gex-rh --build writes <in>/rh-gex/<ET date>/SYM.json into a temp dir; --status reads it", () => {
   const inDir = mkdtempSync(join(tmpdir(), "rhcli-"));
-  const r = spawnSync(process.execPath, ["src/cli/gexRh.ts", "--build", "SPY", "--raw", rawDir(), "--in", inDir], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, ["src/cli/gexRh.ts", "--build", "SPY", "--raw", rawDir(), "--in", inDir, "--now", NOW.toISOString()], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
   const out = join(inDir, "rh-gex", "2026-12-04", "SPY.json");
   assert.ok(existsSync(out)); assert.ok(!existsSync(out + ".tmp"));
