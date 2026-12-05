@@ -97,9 +97,19 @@ test("npm run gex-rh --build writes <in>/rh-gex/<ET date>/SYM.json into a temp d
   assert.ok(existsSync(out)); assert.ok(!existsSync(out + ".tmp"));
   assert.match(r.stdout, /合约 42 · 报价 42 · 可用 40 · gamma 缺失 2/); assert.match(r.stdout, /窗口 ±5% · 到期 2026-12-04,2026-12-07,2026-12-18（月度 2026-12-18）/);
   assert.equal((parseRhText(readFileSync(out, "utf8")) as { spot: number }).spot, 731.19);
-  const st = spawnSync(process.execPath, ["src/cli/gexRh.ts", "--in", inDir], { encoding: "utf8", env: { ...process.env, ALPHA_RH_GEX_SYMBOLS: "SPY,QQQ" } });
+  const st = spawnSync(process.execPath, ["src/cli/gexRh.ts", "--in", inDir, "--now", NOW.toISOString()], { encoding: "utf8", env: { ...process.env, ALPHA_RH_GEX_SYMBOLS: "SPY,QQQ" } });
   assert.equal(st.status, 0, st.stderr);
   assert.match(st.stdout, /- SPY: (✅|⚠️ 快照过期) 抓取于/); assert.match(st.stdout, /- QQQ: ❔ 数据缺失/);
   const nr = spawnSync(process.execPath, ["src/cli/gexRh.ts", "--refresh", "--in", inDir], { encoding: "utf8", env: { ...process.env, ALPHA_CHAIN_SOURCE: "" } });
   assert.equal(nr.status, 2); assert.match(nr.stderr, /ROUTINE_GEX_RH\.md/);
+});
+
+test("gex-rh --now: empty or invalid value exits 2; does not fall back to the wall clock", () => {
+  const inDir = mkdtempSync(join(tmpdir(), "rhnow-"));
+  const run = (v: string) => spawnSync(process.execPath, ["src/cli/gexRh.ts", "--in", inDir, "--now", v], { encoding: "utf8" });
+  for (const v of ["", "not-a-date", "2026-13-01"]) {
+    const r = run(v);
+    assert.equal(r.status, 2, `value ${JSON.stringify(v)}: ${r.stderr}`);
+    assert.match(r.stderr, /--now 需为有效时间/);
+  }
 });
