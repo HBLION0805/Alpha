@@ -8,7 +8,7 @@ const temps: Array<() => void> = [];
 after(() => { killAll(); for (const c of temps) c(); });
 
 async function restore(a: { dir: string; crontab: string }, ...args: string[]): Promise<{ code: number | null; out: string }> {
-  const p = startProc("bash", [RESTORE, ...args], { ...process.env, ALPHA_DIR: a.dir, ALPHA_CRONTAB: a.crontab });
+  const p = startProc("bash", [RESTORE, ...args], { ...process.env, ALPHA_DIR: a.dir, ALPHA_CRONTAB: a.crontab, ALPHA_NOTIFIER: "0" } /* never a real notifier here (test/notifierSh.test.ts covers it) */);
   const code = await p.exited;
   return { code, out: p.out() };
 }

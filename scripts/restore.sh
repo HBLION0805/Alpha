@@ -4,6 +4,10 @@
 #   scripts/restore.sh --ensure    cheap watchdog: scheduler up? (starts it if not; does a full restore only if node_modules is gone)
 #   scripts/restore.sh --restart   stop the scheduler (verified pid) and start it again; no npm ci / bars rebuild
 #   scripts/restore.sh --stop      stop the scheduler (verified pid)
+#   scripts/restore.sh --telegram-test   send one Telegram test message (scripts/notifier.sh --test); exit code passed through
+# Telegram notifier: full/--ensure also run `scripts/notifier.sh --ensure` (always, even if the scheduler step failed; exit 1
+#   if either failed); --stop/--restart also stop/restart it. ALPHA_NOTIFIER=0 skips the notifier entirely (box without
+#   a Telegram env file; ALPHA_TELEGRAM_ENV, default /workspace/alpha-secrets/telegram.env, contents never printed).
 # Env: ALPHA_DIR runtime checkout that owns data/ and runs the jobs (default: the repo this script lives in).
 #      ALPHA_CRONTAB crontab to run (default: scripts/alpha.crontab next to this script).
 # "Is a scheduler running?" = is data/run/scheduler.lock held (the daemon holds it for its whole life). The heartbeat in
@@ -99,10 +103,16 @@ ensure_sched() { # never starts a second daemon while the lock is held
   say "scheduler already running (pid $pid)"
 }
 next_fires() { node "$here/scripts/scheduler.ts" --next 1 --crontab "$crontab"; }
+# Telegram notifier daemon (scripts/notifier.sh, verified pids only); ALPHA_NOTIFIER=0 → skipped
+notifier() {
+  [ "${ALPHA_NOTIFIER:-1}" = 0 ] && { say "notifier skipped (ALPHA_NOTIFIER=0)"; return 0; }
+  ALPHA_DIR="$ALPHA_DIR" bash "$here/scripts/notifier.sh" "$@"
+}
 
 case "$mode" in
-  --stop) stop_sched; exit;;
-  --restart) stop_sched || exit 1; start_sched || exit 1; next_fires; exit;;
+  --stop) stop_sched; rc=$?; notifier --stop || rc=1; exit $rc;;
+  --restart) stop_sched || exit 1; start_sched || exit 1; nrc=0; notifier --restart || nrc=1; next_fires; exit $nrc;;
+  --telegram-test) ALPHA_DIR="$ALPHA_DIR" bash "$here/scripts/notifier.sh" --test; exit;;
 esac
 
 full=1; [ "$mode" = --ensure ] && [ -d node_modules ] && full=0
@@ -118,5 +128,7 @@ if [ $full -eq 1 ]; then
   say "bars rebuild (skips fresh files; reports symbols that fail)"
   for t in 1 2; do npm run -s bars -- --rebuild 2>&1 | grep -E '^\[bars\]' ; done
 fi
-ensure_sched || exit 1
+src=0; ensure_sched || src=1
+nrc=0; notifier --ensure || nrc=1 # always, even when the scheduler step failed
 next_fires
+[ $src -eq 0 ] && [ $nrc -eq 0 ]

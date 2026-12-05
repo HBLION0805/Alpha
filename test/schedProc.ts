@@ -17,7 +17,11 @@ export function tempAlpha(): { dir: string; crontab: string; cleanup: () => void
   return { dir, crontab, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
 }
 
-export const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+/** a zombie (exited, not yet reaped; common when the CI container has no init) counts as dead */
+export const alive = (pid: number) => {
+  try { process.kill(pid, 0); } catch { return false; }
+  try { return !/^\d+ \([^)]*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8")); } catch { return true; }
+};
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function waitFor(cond: () => boolean, ms = 5_000, what = "condition"): Promise<void> {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(50)) if (cond()) return;

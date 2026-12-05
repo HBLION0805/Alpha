@@ -87,6 +87,17 @@ case "$job" in
 esac
 # poll/run-0730/close share run.sh, which has its own lock (data/.run.lock); the wrapper timeout keeps a hung fetch from blocking the next slot
 limit=600; [ "${cmd[0]}" = bash ] && limit=900
+# fast tick (scripts/fast.sh) interplay: wait for data/run/fast.lock before run.sh, so run.sh never finds data/.run.lock
+# held by a fast tick (fast.sh takes .run.lock only inside fast.lock) and is never skipped because of it. run.sh inherits
+# fd 6, so fast ticks skip while it runs. A fast tick lasts < 100 s; after ALPHA_FAST_WAIT_S (default 120) run anyway.
+if [ "${cmd[0]}" = bash ]; then
+  exec 6>data/run/fast.lock
+  fw0=$(date +%s%3N)
+  flock -w "${ALPHA_FAST_WAIT_S:-120}" 6 & cpid=$!; wait "$cpid"; frc=$?; cpid="" # background: SIGTERM stays prompt
+  if [ $frc -eq 0 ]; then
+    fw=$(( $(date +%s%3N) - fw0 )); [ $fw -gt 1000 ] && say "waited ${fw} ms for fast.lock (fast tick running)"
+  else say "fast.lock still held after ${ALPHA_FAST_WAIT_S:-120}s; running run.sh anyway"; fi
+fi
 tmp=$(mktemp "data/run/$job.out.XXXXXX")
 attempt=1
 while :; do

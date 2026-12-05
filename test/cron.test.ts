@@ -53,10 +53,39 @@ test("scripts/alpha.crontab parses and has every job the runtime needs, each wit
   assert.equal(matches(overnight, wallClock(new Date("2026-12-07T01:00:00Z"), ET)), true); // Sun 20:00 ET
 });
 
-test("every crontab command calls scripts/job.sh through ${ALPHA_SRC:-.} (the runtime checkout may not contain scripts/)", () => {
+test("every crontab command calls scripts/job.sh (or scripts/fast.sh) through ${ALPHA_SRC:-.} (the runtime checkout may not contain scripts/)", () => {
   const ct = parseCrontab(readFileSync("scripts/alpha.crontab", "utf8"));
-  for (const j of ct.jobs) assert.match(j.command, /^bash \$\{ALPHA_SRC:-\.\}\/scripts\/job\.sh [a-z0-9-]+$/, j.command);
-  assert.ok(existsSync("scripts/job.sh"));
+  for (const j of ct.jobs) assert.match(j.command, /^bash \$\{ALPHA_SRC:-\.\}\/scripts\/(job\.sh [a-z0-9-]+|fast\.sh)$/, j.command);
+  assert.ok(existsSync("scripts/job.sh")); assert.ok(existsSync("scripts/fast.sh"));
+});
+
+test("job names: job.sh <name>, else scripts/<name>.sh basename, else line<N>", () => {
+  const ct = parseCrontab("* * * * * bash x/scripts/job.sh poll\n* * * * * bash ${ALPHA_SRC:-.}/scripts/fast.sh\n* * * * * echo hi\n");
+  assert.deepEqual(ct.jobs.map((j) => j.name), ["poll", "fast", "line3"]);
+});
+
+test("alpha.crontab fast tick: odd minutes 07:01–19:59 ET on weekdays, never in the same minute as run-0730/poll/close", () => {
+  const ct = parseCrontab(readFileSync("scripts/alpha.crontab", "utf8"));
+  const fast = ct.jobs.filter((j) => j.name === "fast");
+  assert.equal(fast.length, 1);
+  const at = (hm: string, day = "2026-12-03") => { // Thu, EST (UTC-5)
+    const [h, m] = hm.split(":").map(Number) as [number, number];
+    return matches(fast[0]!, wallClock(new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), h + 5, m)), ET));
+  };
+  for (const hm of ["07:01", "07:03", "12:59", "19:59"]) assert.equal(at(hm), true, hm);
+  for (const hm of ["06:59", "07:00", "08:30", "20:01"]) assert.equal(at(hm), false, hm);
+  assert.equal(at("07:01", "2026-12-05"), false, "Saturday");
+  assert.equal(at("12:59", "2026-12-06"), false, "Sunday");
+  const runSh = ct.jobs.filter((j) => ["run-0730", "poll", "close"].includes(j.name));
+  assert.ok(runSh.length >= 3);
+  let fires = 0;
+  for (let t = Date.parse("2026-11-30T05:00:00Z"); t < Date.parse("2026-12-07T05:00:00Z"); t += 60_000) { // Mon–Sun ET
+    const w = wallClock(new Date(t), ET);
+    if (!matches(fast[0]!, w)) continue;
+    fires++;
+    for (const j of runSh) assert.equal(matches(j, w), false, `${j.name} shares ${w.h}:${w.mi}`);
+  }
+  assert.equal(fires, 5 * 13 * 30);
 });
 
 test("DST spring gap: 02:xx ET on 2026-03-08 never exists, so a 02:30 Sunday job does not fire that day", () => {
