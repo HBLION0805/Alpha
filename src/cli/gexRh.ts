@@ -31,7 +31,7 @@ const { values } = parseArgs({ options: {
   batches: { type: "string" }, show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: outPath("gex-rh-latest.json") },
   now: { type: "string" },
 } });
-const inDir = values.in!, cfg = rhGexConfig(), now = values.now ? new Date(values.now) : new Date();
+const inDir = values.in!, cfg = rhGexConfig(), now = values.now !== undefined ? new Date(values.now) : new Date();
 if (values.now !== undefined && Number.isNaN(now.getTime())) { console.error(`[gex-rh] --now 需为有效时间（ISO）：${JSON.stringify(values.now)}`); process.exit(2); }
 const symArg = (values.build ?? values.plan ?? values.batches)?.toUpperCase();
 if (symArg !== undefined && !validRhSymbol(symArg)) { console.error(`[gex-rh] 标的代码不合法：${JSON.stringify(symArg)}（需以字母开头，最多 10 位 A-Z0-9.）`); process.exit(2); }
@@ -101,7 +101,7 @@ if (values.refresh) {
   const client = await mod.createChainSource();
   for (const s of cfg.symbols) { // concurrency 1; one failure does not stop the rest
     try {
-      const { snap, calls } = await refreshRhGex(client, s, { today: etDay(now), windowPct: values.window ? windowPct : rhWindowFor(cfg, s), delayMs: Number(values.delay) });
+      const { snap, calls } = await refreshRhGex(client, s, { today: etDay(now), now: () => now, windowPct: values.window ? windowPct : rhWindowFor(cfg, s), delayMs: Number(values.delay) });
       console.error(summary(writeRhSnapshot(inDir, snap), snap) + ` · 调用 ${calls}`); console.error(covLine(snap));
     } catch (e) { console.error(`[gex-rh] ${s}: ❌ ${(e as Error).message}`); process.exitCode = 1; }
   }

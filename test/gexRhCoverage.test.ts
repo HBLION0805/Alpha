@@ -115,8 +115,8 @@ test("path safety: bad symbol / bad date rejected by writeRhSnapshot and CLI --b
   const run = (...a: string[]) => spawnSync(process.execPath, ["src/cli/gexRh.ts", "--in", inDir, "--raw", raw, ...a], { encoding: "utf8" });
   const bs = run("--build", "../evil"); assert.equal(bs.status, 2); assert.match(bs.stderr, /标的代码不合法/);
   const bd = run("--build", "X", "--date", "2026-02-30"); assert.equal(bd.status, 2); assert.match(bd.stderr, /--date 需为真实日期/);
-  const ok = run("--build", "X", "--date", "2026-12-04"); assert.equal(ok.status, 0, ok.stderr);
-  assert.match(ok.stdout, /\[gex-rh\] X (覆盖：✅ 完整 \(\d+\/\d+, \d+%\)|⚠️ 覆盖不全：.+)/); // CLI uses the real clock for the plan
+  const ok = run("--build", "X", "--date", "2026-12-04", "--now", NOW.toISOString()); assert.equal(ok.status, 0, ok.stderr);
+  assert.match(ok.stdout, /\[gex-rh\] X (覆盖：✅ 完整 \(\d+\/\d+, \d+%\)|⚠️ 覆盖不全：.+)/);
 });
 
 test("coverage: exact ±10% edge strikes at spot 100 (90 and 110) are covered despite 100×1.1 float error", () => {
