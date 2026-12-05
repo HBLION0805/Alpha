@@ -2,7 +2,7 @@
  * npm run gex-rh [-- --status | --build SYM --raw dir | --plan SYM --chain file | --refresh | --show]: second, OPTIONAL GEX source
  * from saved Robinhood MCP snapshots (READ-ONLY; see docs/ROUTINE_GEX_RH.md). Snapshots: data/in/rh-gex/<YYYY-MM-DD>/<SYM>.json.
  *   --status (default)  newest snapshot per rhSymbols (config/gex.json; ALPHA_RH_GEX_SYMBOLS overrides): ✅ / ⚠️ 快照过期 / ❔ 数据缺失
- *   --build SYM --raw dir [--date d] [--expiries a,b] [--monthly d] [--window 0.05]   raw MCP pages (*.json/*.txt) → snapshot (atomic)
+ *   --build SYM --raw dir [--date d] [--expiries a,b] [--monthly d] [--window 0.05] [--now ISO]   raw MCP pages (*.json/*.txt) → snapshot (atomic)
  *   --plan SYM --chain file [--spot X]   expirations + strike range to fetch, and the MCP call recipe
  *   --batches SYM --raw dir [--window w]   equity+chain+instrument pages → one JSON array (≤20 ids) per line for get_option_quotes;
  *                       stderr summary; exit 3 when the listing does not reach both window edges for every planned expiry × right
@@ -11,6 +11,7 @@
  *     (equityQuotes / optionChain / optionInstruments / optionQuotes) but cannot enforce read-only behaviour inside that module —
  *     only point it at a trusted module exposing exactly those read methods.
  *   --show [--offline]   §5.1 CBOE (skipped offline) + §5.1b side-by-side; writes <outDir()>/gex-rh-latest.json
+ *   --now ISO            optional clock (tests / replay); omitted → wall clock. Also used by --plan/--batches/--refresh/--show/--status
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -28,8 +29,10 @@ const { values } = parseArgs({ options: {
   monthly: { type: "string" }, window: { type: "string" }, in: { type: "string", default: "data/in" }, plan: { type: "string" },
   chain: { type: "string" }, spot: { type: "string" }, refresh: { type: "boolean" }, source: { type: "string" }, delay: { type: "string", default: "200" },
   batches: { type: "string" }, show: { type: "boolean" }, offline: { type: "boolean" }, out: { type: "string", default: outPath("gex-rh-latest.json") },
+  now: { type: "string" },
 } });
-const inDir = values.in!, cfg = rhGexConfig(), now = new Date();
+const inDir = values.in!, cfg = rhGexConfig(), now = values.now ? new Date(values.now) : new Date();
+if (values.now !== undefined && Number.isNaN(now.getTime())) { console.error(`[gex-rh] --now 需为有效时间（ISO）：${JSON.stringify(values.now)}`); process.exit(2); }
 const symArg = (values.build ?? values.plan ?? values.batches)?.toUpperCase();
 if (symArg !== undefined && !validRhSymbol(symArg)) { console.error(`[gex-rh] 标的代码不合法：${JSON.stringify(symArg)}（需以字母开头，最多 10 位 A-Z0-9.）`); process.exit(2); }
 if (values.date !== undefined && !validRhDate(values.date)) { console.error(`[gex-rh] --date 需为真实日期 YYYY-MM-DD：${JSON.stringify(values.date)}`); process.exit(2); }
